@@ -1,4 +1,4 @@
-# Release workflow for the @mieweb/* packages.
+# Release workflow for the mieweb and @mieweb/* packages.
 #
 # On every push to main this runs the Changesets action, which:
 #   - if pending changesets exist, opens/updates a "Version Packages" PR that
@@ -8,7 +8,7 @@
 #     the git tags.
 #
 # Publishing uses npm **trusted publishing** (OIDC via `id-token: write`) — no
-# NPM_TOKEN secret. Each @mieweb/* package must list this repo + this workflow
+# NPM_TOKEN secret. Each package must list this repo + this workflow
 # file as a trusted publisher on npmjs.com (Package → Settings → Trusted
 # Publisher: owner `mieweb`, repo `cloud`, workflow `release.yml`).
 # npm >= 11.5 is required for OIDC publish; setup-node's bundled npm may lag.
@@ -58,6 +58,7 @@ jobs:
       # Typecheck + unit tests gate the release, same as CI.
       - run: pnpm typecheck
       - run: pnpm -r test
+      - run: pnpm check:cli-install
 
       - name: Create release PR or publish
         uses: changesets/action@v1

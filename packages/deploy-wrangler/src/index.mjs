@@ -1,7 +1,7 @@
 // @ts-check
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join, isAbsolute } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { delimiter, dirname, join, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { AuthError } from '@mieweb/deploy-contract';
@@ -44,17 +44,18 @@ import { parse as parseJsonc } from 'jsonc-parser';
 const STDERR_CAP = 64 * 1024;
 
 const NOT_FOUND =
-  'wrangler binary not found. Install it as a dependency of your project ' +
-  '(`npm i -D wrangler`) or set MIEWEB_REAL_WRANGLER to its path.';
+  'wrangler could not be launched. For Cloudflare commands, install it in your ' +
+  'project (`npm install -D wrangler`) or set MIEWEB_REAL_WRANGLER to its path.';
 
 /**
- * Spawn the repo-pinned `wrangler` and resolve with its exit status.
+ * Spawn `wrangler` and resolve with its exit status.
  *
- * Resolution order mirrors the CLI's existing delegation: an explicit
- * `MIEWEB_REAL_WRANGLER` escape hatch first, otherwise a detected package runner
- * (npm/pnpm/yarn/bun — see {@link resolveRunner}) so the project's wrangler is
- * used even when it isn't on PATH. Output is inherited so wrangler's own UX
- * (prompts, colors, progress) is preserved untouched.
+ * Resolution order: an explicit `MIEWEB_REAL_WRANGLER` escape hatch, the
+ * project's installed wrangler, then any installation available to this provider. When
+ * none is installed, npx runs Wrangler on demand for this Cloudflare command.
+ * Installed CLI bins run with the current Node executable. Other targets never
+ * call this function or need to install Wrangler. Output is inherited so
+ * wrangler's own UX (prompts, colors, progress) stays untouched.
  *
  * With `capture: true`, stderr is additionally teed into an in-memory buffer and
  * returned as `stderr` — used to classify failures (e.g. auth errors) without
@@ -73,15 +74,23 @@ const NOT_FOUND =
  */
 export function runWrangler(args, opts) {
   const real = process.env.MIEWEB_REAL_WRANGLER;
+  let cmd = real || process.execPath;
+  let finalArgs = args;
   if (!real) {
-    // Using a package runner (npx/pnpm/…) to launch the project's wrangler: the
-    // runner itself exists, so a missing wrangler surfaces as a generic non-zero
-    // exit rather than spawn ENOENT. Pre-resolve wrangler from the project so we
-    // can raise the actionable prerequisite error instead.
-    if (!wranglerResolvable(opts.cwd)) return Promise.reject(new Error(NOT_FOUND));
+    try {
+      const cli = resolveWranglerCli(opts.cwd);
+      if (cli) {
+        finalArgs = [cli, ...args];
+      } else {
+        const runner = onDemandRunner();
+        cmd = runner.cmd;
+        finalArgs = [...runner.prefix, '--yes', '--package=wrangler@^4.169.1', '--', 'wrangler', ...args];
+        process.stderr.write('mieweb: running Wrangler on demand for Cloudflare.\n');
+      }
+    } catch (err) {
+      return Promise.reject(err);
+    }
   }
-  const { cmd, prefix } = real ? { cmd: real, prefix: [] } : resolveRunner();
-  const finalArgs = [...prefix, ...args];
   // Capture stderr only when requested AND stderr is not a TTY. On a TTY,
   // piping would flip wrangler's own `isTTY` detection (changing its colors,
   // progress, and prompts), so we must inherit and leave `stderr` empty — the
@@ -111,8 +120,8 @@ export function runWrangler(args, opts) {
       });
     }
     child.on('error', (/** @type {any} */ err) => {
-      // ENOENT here means neither MIEWEB_REAL_WRANGLER nor a resolvable
-      // `wrangler` exists — surface an actionable prerequisite message.
+      // Preserve the override's executable semantics, including an actionable
+      // error when its path does not exist.
       reject(err?.code === 'ENOENT' ? new Error(NOT_FOUND) : err);
     });
     // Resolve on `close`, not `exit`: `close` fires only after the child's
@@ -123,41 +132,45 @@ export function runWrangler(args, opts) {
 }
 
 /**
- * Pick a package runner to launch the project's local `wrangler` when no
- * `MIEWEB_REAL_WRANGLER` override is given. We honor `npm_config_user_agent`
- * (set by the active package manager) so an npm-only consumer isn't forced to
- * have pnpm installed, then fall back to `npx` which ships with Node.
- * @returns {{ cmd: string, prefix: string[] }}
+ * Resolve Wrangler's published bin entry, preferring a project installation
+ * and then any installation available to this provider.
+ * @param {string} cwd project directory
+ * @returns {string|null} absolute CLI path, or null when not installed
  */
-function resolveRunner() {
-  const ua = process.env.npm_config_user_agent ?? '';
-  if (ua.startsWith('pnpm')) return { cmd: 'pnpm', prefix: ['exec', 'wrangler'] };
-  if (ua.startsWith('yarn')) return { cmd: 'yarn', prefix: ['wrangler'] };
-  if (ua.startsWith('bun')) return { cmd: 'bun', prefix: ['x', 'wrangler'] };
-  // npm and the generic case: npx resolves a local (or fetched) wrangler and is
-  // always present with Node.
-  return { cmd: 'npx', prefix: ['--no-install', 'wrangler'] };
+function resolveWranglerCli(cwd) {
+  const projectRequire = createRequire(pathToFileURL(resolve(cwd, 'package.json')).href);
+  const providerRequire = createRequire(import.meta.url);
+  for (const req of [projectRequire, providerRequire]) {
+    let packagePath;
+    try {
+      packagePath = req.resolve('wrangler/package.json');
+    } catch {
+      continue;
+    }
+    const pkg = JSON.parse(readFileSync(packagePath, 'utf8'));
+    const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.wrangler;
+    if (typeof bin !== 'string') throw new Error(`wrangler package at ${packagePath} has no CLI bin entry.`);
+    return resolve(dirname(packagePath), bin);
+  }
+  return null;
 }
 
-/**
- * Whether `wrangler` is resolvable from the project at `cwd` (so a package
- * runner will actually find it). Used to raise an actionable prerequisite error
- * before spawning a runner that would otherwise fail with a generic non-zero
- * exit when wrangler isn't installed.
- * @param {string} cwd project directory
- * @returns {boolean}
- */
-function wranglerResolvable(cwd) {
-  const req = createRequire(pathToFileURL(join(cwd, 'package.json')).href);
-  for (const spec of ['wrangler/package.json', 'wrangler']) {
-    try {
-      req.resolve(spec);
-      return true;
-    } catch {
-      // try next
+/** @returns {{ cmd: string, prefix: string[] }} */
+function onDemandRunner() {
+  if (process.platform === 'win32') {
+    // npm installs npx.cmd next to node.exe or on PATH. Run its JS entry with
+    // Node when available: .cmd files otherwise require a shell, which would
+    // reinterpret the user's forwarded Wrangler arguments.
+    const npmExec = process.env.npm_execpath;
+    const adjacent = npmExec ? join(dirname(npmExec), 'npx-cli.js') : undefined;
+    if (adjacent && existsSync(adjacent)) return { cmd: process.execPath, prefix: [adjacent] };
+    for (const dir of [dirname(process.execPath), ...(process.env.PATH ?? '').split(delimiter)]) {
+      const cli = join(dir, 'node_modules', 'npm', 'bin', 'npx-cli.js');
+      if (existsSync(cli)) return { cmd: process.execPath, prefix: [cli] };
     }
+    throw new Error(NOT_FOUND);
   }
-  return false;
+  return { cmd: 'npx', prefix: [] };
 }
 
 /**
@@ -416,7 +429,7 @@ const provider = {
    * @returns {Promise<DeployResult>}
    */
   async deploy(context) {
-    context.logger.info('wrangler: deploying via the pinned wrangler binary');
+    context.logger.info('wrangler: deploying to Cloudflare');
     // Request capture: honored only in non-TTY (CI), where the verb's own stderr
     // becomes the authoritative auth signal; on a TTY it inherits and we fall
     // back to a whoami probe. Either way TTY UX is preserved.

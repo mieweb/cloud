@@ -16,13 +16,14 @@
     "changeset": "changeset",
     "version-packages": "changeset version",
     "release": "changeset publish",
-    "check:packs": "node scripts/check-packs.mjs"
+    "check:packs": "node scripts/check-packs.mjs",
+    "check:cli-install": "node scripts/check-cli-install.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "^2.27.0",
     "@cloudflare/workers-types": "^4.20240620.0",
-    "@mieweb/cli": "workspace:*",
     "@types/node": "^22.0.0",
+    "mieweb": "workspace:*",
     "typescript": "^5.6.0"
   }
 }

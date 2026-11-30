@@ -1,4 +1,4 @@
-// prepublishOnly guard for the @mieweb/* packages.
+// prepublishOnly guard for the mieweb and @mieweb/* packages.
 //
 // These packages depend on each other with `workspace:*`. Only `pnpm publish`
 // (and `changeset publish`, which calls it) rewrites that to a real version;

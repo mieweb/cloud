@@ -37,6 +37,8 @@ jobs:
       - run: pnpm -r test
       # Published tarballs must not contain workspace: ranges (see scripts/check-packs.mjs).
       - run: pnpm check:packs
+      # Verify npx and the installed command from packed consumer packages.
+      - run: pnpm check:cli-install
 
   # Cross-target conformance against real infrastructure. The runner brings up
   # the docker compose stack (libSQL + MinIO + Valkey) itself and tears it down.
