@@ -3,7 +3,11 @@ import { pathToFileURL } from 'node:url';
 import { resolve, join, isAbsolute } from 'node:path';
 import { createRequire } from 'node:module';
 import { resolve as resolveFrom } from 'import-meta-resolve';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { applyEdits, modify } from 'jsonc-parser';
+import { parseJsonc } from './jsonc.mjs';
 
 /**
  * Provider selection + context construction for the mieweb CLI.
@@ -11,11 +15,9 @@ import { existsSync } from 'node:fs';
  * The CLI does not know *how* any target deploys — it delegates to a
  * `DeployProvider` (see `@mieweb/deploy-contract`). This module owns two things:
  *
- *   1. **Selection** — map the active target to a provider. Cloudflare uses the
- *      reference provider (`@mieweb/deploy-wrangler`); other targets may name a
- *      provider package in `mieweb.jsonc` (`targets[t].provider`), which we
- *      dynamically `import()`. The first provider whose `supports(target)`
- *      returns true wins.
+ *   1. **Selection** — resolve the project's configured provider or the
+ *      built-in provider for opensource-server or Cloudflare, then check
+ *      whether the provider supports the selected target.
  *   2. **Context** — project the CLI's internal `MiewebConfig` down to the
  *      neutral `DeployContext` the contract defines. Providers see only what
  *      they need, never the CLI's plumbing.
@@ -34,16 +36,26 @@ export const PROVIDER_VERBS = /** @type {const} */ (['deploy', 'dev', 'tail', 'l
 /** @typedef {typeof PROVIDER_VERBS[number]} ProviderVerb */
 
 /**
- * Built-in provider mapping. Kept tiny and explicit for the POC: only the
- * reference (cloudflare → wrangler) is wired in-repo. Other targets resolve
- * their provider dynamically from config (below), so opensource-server can ship
- * its provider as a separate package without a change here.
+ * Built-in provider packages are CLI dependencies. Projects can override them
+ * with `targets[t].provider`.
  *
  * @type {Record<string, string>}
  */
 const BUILTIN_PROVIDERS = {
+  mieweb: '@mieweb/os-cloud-provider',
   cloudflare: '@mieweb/deploy-wrangler',
 };
+
+/** @param {MiewebConfig} config */
+function providerSpecifier(config) {
+  const configured = config.targetConfig?.provider;
+  return typeof configured === 'string' ? configured : BUILTIN_PROVIDERS[config.target];
+}
+
+/** @param {MiewebConfig} config */
+export function usesOpensourceServer(config) {
+  return config.target === 'mieweb' && providerSpecifier(config) === BUILTIN_PROVIDERS.mieweb;
+}
 
 /**
  * Normalize a dynamically-imported module into a `DeployProvider`, honoring the
@@ -70,17 +82,13 @@ function toProvider(mod, specifier) {
  *
  * Resolution order:
  *   1. `mieweb.jsonc` → `targets[target].provider` (a package name or path).
- *   2. the built-in mapping (currently just cloudflare → wrangler).
+ *   2. the built-in provider for opensource-server or Cloudflare.
  *
  * @param {MiewebConfig} config
  * @returns {Promise<DeployProvider|null>} the provider, or null if none applies
  */
 export async function resolveProvider(config) {
-  const configured =
-    config.targetConfig && typeof config.targetConfig.provider === 'string'
-      ? config.targetConfig.provider
-      : undefined;
-  const specifier = configured ?? BUILTIN_PROVIDERS[config.target];
+  const specifier = providerSpecifier(config);
   if (!specifier) return null;
 
   // Resolve the provider module. Two shapes:
@@ -134,12 +142,67 @@ export async function resolveProvider(config) {
  * contract (credentials come from the environment via `createProvider(env)`)
  * and is passed through as-is.
  *
- * @param {Record<string, any>} [targetConfig]
+ * @param {MiewebConfig} config
  * @returns {Record<string, unknown>}
  */
-function sanitizeTargetConfig(targetConfig) {
-  const { bindings: _bindings, ...rest } = targetConfig ?? {};
+function sanitizeTargetConfig(config) {
+  const { bindings: _bindings, ...rest } = config.targetConfig ?? {};
+  if (usesOpensourceServer(config) && !(typeof rest.instanceUrl === 'string' && rest.instanceUrl.trim())) {
+    // os.mieweb.org hosts the landing page. Its Manager serves the API and
+    // browser login at this address. The provider still honors CLI/env overrides.
+    rest.instanceUrl = 'https://manager.os.mieweb.org';
+  }
   return rest;
+}
+
+/**
+ * Save a provider's non-secret settings into the active target's JSONC block.
+ * Read the latest file on every call. The edit and atomic replacement are
+ * synchronous so two providers in this process cannot interleave their edits.
+ * @param {MiewebConfig} config
+ * @param {Readonly<Record<string, unknown>>} patch
+ * @param {DeployContext['logger']} logger
+ */
+async function persistTargetConfig(config, patch, logger) {
+  // Check the actual JSON the provider wants to persist, including nested keys.
+  const json = JSON.stringify(patch, (key, value) => {
+    if (key === 'bindings' || /secret|token|passw|credential|api[-_]?key|access[-_]?key|private[-_]?key/i.test(key)) {
+      throw new Error(`Refusing to save "${key}" in mieweb.jsonc. Credentials belong in the environment.`);
+    }
+    if (value === undefined || typeof value === 'function' || typeof value === 'symbol' ||
+        (typeof value === 'number' && !Number.isFinite(value))) {
+      throw new Error('Provider settings must contain JSON values.');
+    }
+    return value;
+  });
+  const entries = Object.entries(JSON.parse(json));
+  if (!entries.length) return false;
+
+  const sidecar = join(config.root, 'mieweb.jsonc');
+  const existing = existsSync(sidecar);
+  const file = existing ? realpathSync(sidecar) : sidecar;
+  const before = existing ? readFileSync(file, 'utf8') : '{}\n';
+  // Validate the current file before modifying it. It may have changed since
+  // this command started, for example while the user was choosing a site.
+  const raw = /** @type {Record<string, any>} */ (parseJsonc(before, file));
+  const indent = before.match(/^([ \t]+)"/m)?.[1] ?? '  ';
+  const formattingOptions = { insertSpaces: !indent.includes('\t'), tabSize: indent.length, eol: before.includes('\r\n') ? '\r\n' : '\n' };
+  let text = before;
+  for (const [key, value] of entries) {
+    if (isDeepStrictEqual(raw?.targets?.[config.target]?.[key], value)) continue;
+    text = applyEdits(text, modify(text, ['targets', config.target, key], value, { formattingOptions }));
+  }
+  if (text === before) return false;
+
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, text, { flag: 'wx', mode: existing ? statSync(file).mode : 0o666 });
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  logger.info(`Saved settings for target "${config.target}" to ${sidecar}.`);
+  return true;
 }
 
 /**
@@ -183,7 +246,7 @@ export function buildContext(config, argv) {
     // default path, only advertise it when the file actually exists — otherwise
     // forwarding `--config <missing default>` would defeat wrangler's discovery.
     manifestPath: resolveManifestPath(config),
-    targetConfig: sanitizeTargetConfig(config.targetConfig),
+    targetConfig: sanitizeTargetConfig(config),
     argv,
     logger: {
       info: (m) => process.stderr.write(`[mieweb] ${m}\n`),
@@ -191,6 +254,7 @@ export function buildContext(config, argv) {
       error: (m) => process.stderr.write(`[mieweb] ERROR ${m}\n`),
     },
     signal: controller.signal,
+    persistTargetConfig: (patch) => persistTargetConfig(config, patch, context.logger),
   };
 
   const dispose = () => {

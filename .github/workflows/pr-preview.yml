@@ -28,9 +28,8 @@ concurrency:
   group: pr-preview-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-# Two jobs so PR-controlled code never runs with a token: `pack` installs (read
-# token, but no scripts run), then stamps and packs without any token
-# (lifecycle scripts run here), and `publish`
+# Two jobs so PR-controlled code never runs with a package token: `pack`
+# installs public dependencies from npmjs, then stamps and packs, and `publish`
 # only uploads the resulting tarballs with --ignore-scripts. It never checks out
 # or executes the PR's code.
 permissions:
@@ -43,7 +42,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: read
     outputs:
       packages: ${{ steps.stamp.outputs.packages }}
     steps:
@@ -57,15 +55,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          registry-url: https://npm.pkg.github.com
-          scope: '@mieweb'
 
-      # The only step with a token (packages: read, for @mieweb deps on GitHub
-      # Packages). --ignore-scripts and --ignore-pnpmfile so none of the PR's
-      # code runs while it's in the environment; nothing here needs a build.
+      # The opensource-server provider and its released contract live on npmjs.
       - run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Stamp preview versions
         id: stamp
@@ -97,6 +89,21 @@ jobs:
             (cd "$d" && pnpm pack --pack-destination "$RUNNER_TEMP/tarballs")
           done
           ls "$RUNNER_TEMP/tarballs"
+
+      # Preview consumers route the entire @mieweb scope to GitHub Packages.
+      # Bundle the npmjs provider, nesting its released contract beneath it so
+      # the CLI can still use the preview contract. Release tarballs use npmjs.
+      - name: Bundle the public npm provider in the CLI preview
+        run: |
+          staging="$RUNNER_TEMP/cli-preview"
+          mkdir -p "$staging"
+          tar -xzf "$RUNNER_TEMP"/tarballs/mieweb-cli-*.tgz -C "$staging"
+          version=$(node -p "require('./packages/cli/node_modules/@mieweb/os-cloud-provider/package.json').version")
+          npm install --prefix "$staging" --install-strategy=nested --ignore-scripts --no-audit --no-fund "@mieweb/os-cloud-provider@$version"
+          mv "$staging/node_modules" "$staging/package/"
+          cd "$staging/package"
+          npm pkg set 'bundleDependencies[0]=@mieweb/os-cloud-provider'
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/tarballs"
 
       - uses: actions/upload-artifact@v4
         with:

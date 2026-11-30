@@ -5,25 +5,25 @@ The unscoped [`mieweb`](../mieweb) package is the public entry point;
 `@mieweb/cli` remains available for existing consumers. See the
 [CLI quickstart](../../README.md#using-the-mieweb-cli) for login and command examples.
 
-Wrangler is optional and fetched on demand only for Cloudflare commands when an
-existing installation is unavailable. `MIEWEB_REAL_WRANGLER` takes precedence
-over a project-installed Wrangler. Installing `mieweb` does not install
-Wrangler, and other targets do not fetch or run it.
-
-Target-aware wrapper over `wrangler`. On the `cloudflare` target (default)
-most commands are forwarded verbatim to `wrangler`; the deploy lifecycle verbs
-(`deploy`, `dev`, `tail`, plus `login`/`logout`/`whoami`, and `destroy`) go
-through a pluggable **deploy provider** (`@mieweb/deploy-contract`) whose
-Cloudflare reference implementation still delegates to `wrangler` — adding
-structured logging, resource reporting, and auth-aware error handling around it.
-On the built-in `local`/`mieweb` targets the CLI runs your unchanged worker on
-the Node host harness backed by the matching adapters (a custom target with
-`targets[t].provider` routes provider verbs through that provider instead). See
-the [root README](../../README.md) for the full model.
+The default target is `mieweb`, which connects to the os.mieweb.org Manager
+through the bundled `@mieweb/os-cloud-provider`. Run `mieweb login` for browser
+sign-in or set `MIEWEB_OS_TOKEN` in CI. Use `mieweb whoami` to check the
+account and `mieweb deploy` from a project to create or update its container.
+Set `targets.mieweb.instanceUrl` to use a different Manager.
 
 ```sh
-mieweb [--target <cloudflare|local|mieweb>] <command> [...args]
+mieweb [--target <mieweb|cloudflare|local>] <command> [...args]
 ```
+
+`--target` takes precedence over `MIEWEB_TARGET`, then `target` in
+`mieweb.jsonc`. For local development, `mieweb --target local dev` starts the
+Node host harness with local adapters. On the `mieweb` target, `dev` runs the
+same harness with that target's bindings.
+
+Select `--target cloudflare` to use Wrangler. The CLI uses
+`MIEWEB_REAL_WRANGLER`, a project-installed Wrangler, or an on-demand download,
+in that order. Any target can override its deploy provider with
+`targets.<target>.provider` in `mieweb.jsonc`.
 
 ## Images (Cloudflare Containers)
 
@@ -60,8 +60,8 @@ and the per-target `registry` block in `mieweb.jsonc`:
 
 ```sh
 mieweb images build                  # build every containers[] image (buildah/docker)
-mieweb images push --target mieweb   # build + skopeo copy → registry, pin digests
-mieweb images push                   # cloudflare target: delegates to `wrangler containers push`
+mieweb images push                   # build + skopeo copy to the configured registry, pin digests
+mieweb --target cloudflare images push  # delegate to `wrangler containers push`
 mieweb images inspect CONVERTER      # skopeo inspect by binding name or class name
 mieweb images status                 # lockfile pins vs. what's live in the registry
 

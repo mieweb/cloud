@@ -1,16 +1,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildContext, resolveProvider } from '../src/provider.mjs';
 import { delegateToWrangler } from '../src/cloudflare.mjs';
+import { loadConfig } from '../src/config.mjs';
 
 function tmp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'mieweb-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('target precedence is flag, environment, project, then the mieweb default', (t) => {
+  const root = tmp(t);
+  const previous = process.env.MIEWEB_TARGET;
+  t.after(() => {
+    if (previous === undefined) delete process.env.MIEWEB_TARGET;
+    else process.env.MIEWEB_TARGET = previous;
+  });
+  delete process.env.MIEWEB_TARGET;
+  writeFileSync(join(root, 'wrangler.jsonc'), '{"name":"app"}');
+  assert.equal(loadConfig({ cwd: root }).target, 'mieweb');
+  writeFileSync(join(root, 'mieweb.jsonc'), '{"target":"cloudflare"}');
+  assert.equal(loadConfig({ cwd: root }).target, 'cloudflare');
+  process.env.MIEWEB_TARGET = 'local';
+  assert.equal(loadConfig({ cwd: root }).target, 'local');
+  assert.equal(loadConfig({ cwd: root, overrideTarget: 'mieweb' }).target, 'mieweb');
+});
 
 test('targetConfig reaches the provider minus bindings (auth-ish names are not secrets)', () => {
   const { context, dispose } = buildContext(
@@ -24,8 +42,85 @@ test('targetConfig reaches the provider minus bindings (auth-ish names are not s
     [],
   );
   dispose();
-  assert.deepEqual(context.targetConfig, { siteId: 1, authRequired: true });
+  assert.deepEqual(context.targetConfig, { siteId: 1, authRequired: true, instanceUrl: 'https://manager.os.mieweb.org' });
   assert.equal('mieweb' in context, false);
+});
+
+test('the default OS provider uses the public Manager and honors an explicit instance', async (t) => {
+  const config = loadConfig({ cwd: tmp(t), overrideTarget: 'mieweb' });
+  const provider = await resolveProvider(config);
+  assert.equal(provider.name, 'opensource-server');
+  assert.equal(typeof provider.login, 'function');
+  assert.equal(typeof provider.deploy, 'function');
+  for (const [targetConfig, expected] of [
+    [{}, 'https://manager.os.mieweb.org'],
+    [{ provider: '@mieweb/os-cloud-provider', instanceUrl: '  ' }, 'https://manager.os.mieweb.org'],
+    [{ instanceUrl: 'https://manager.example.org' }, 'https://manager.example.org'],
+    [{ provider: './custom-provider.mjs' }, undefined],
+  ]) {
+    const { context, dispose } = buildContext({ ...config, targetConfig }, []);
+    dispose();
+    assert.equal(context.targetConfig.instanceUrl, expected);
+  }
+});
+
+test('remembering a site edits only the selected sidecar target and keeps comments and user edits', async (t) => {
+  const root = tmp(t);
+  const file = join(root, 'mieweb.jsonc');
+  const before = [
+    '{', '  // User settings', '  "targets": {',
+    '    "mieweb": {', '      "authRequired": true,', '    },',
+    '    "local": { "siteId": 99 },', '  },', '}', '',
+  ].join('\r\n');
+  writeFileSync(file, before);
+  const { context, dispose } = buildContext(loadConfig({ cwd: root, overrideTarget: 'mieweb' }), []);
+  t.after(dispose);
+  const logs = t.mock.method(context.logger, 'info', () => {});
+  writeFileSync(file, before.replace('User settings', 'Edited during deploy'));
+  const domain = 'private.example.org';
+  assert.deepEqual(await Promise.all([
+    context.persistTargetConfig({ siteId: 7 }),
+    context.persistTargetConfig({ domain }),
+  ]), [true, true]);
+  const updated = readFileSync(file, 'utf8');
+  assert.ok(updated.includes('// Edited during deploy'));
+  assert.ok(updated.includes('    "local": { "siteId": 99 },'));
+  assert.doesNotMatch(updated, /(?<!\r)\n/);
+  assert.deepEqual(loadConfig({ cwd: root, overrideTarget: 'mieweb' }).targetConfig,
+    { authRequired: true, siteId: 7, domain });
+  assert.equal(logs.mock.callCount(), 2);
+  assert.ok(logs.mock.calls.every(({ arguments: [message] }) => !message.includes(domain)));
+  const inode = statSync(file).ino;
+  assert.equal(await context.persistTargetConfig({ siteId: 7 }), false);
+  assert.equal(readFileSync(file, 'utf8'), updated);
+  assert.equal(statSync(file).ino, inode);
+  assert.equal(logs.mock.callCount(), 2);
+});
+
+test('a new sidecar is created only for nonempty patches with non-secret settings', async (t) => {
+  const root = tmp(t);
+  const manifest = join(root, 'wrangler.jsonc');
+  writeFileSync(manifest, '{"name":"app"}');
+  const file = join(root, 'mieweb.jsonc');
+  const { context, dispose } = buildContext(loadConfig({ cwd: root, overrideTarget: 'mieweb' }), []);
+  t.after(dispose);
+  t.mock.method(context.logger, 'info', () => {});
+  assert.equal(await context.persistTargetConfig({}), false);
+  for (const patch of [
+    { siteId: 7, apiKey: 'private-marker' },
+    { registry: [{ access_token: 'private-marker' }] },
+    { bindings: { DB: { url: 'private-marker' } } },
+  ]) {
+    await assert.rejects(context.persistTargetConfig(patch),
+      (error) => /Credentials belong in the environment/.test(error.message) && !error.message.includes('private-marker'));
+  }
+  assert.equal(existsSync(file), false);
+  assert.equal(await context.persistTargetConfig({ siteId: 7 }), true);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { targets: { mieweb: { siteId: 7 } } });
+  assert.equal(readFileSync(manifest, 'utf8'), '{"name":"app"}');
+  writeFileSync(file, '{"targets": {');
+  await assert.rejects(context.persistTargetConfig({ siteId: 8 }), SyntaxError);
+  assert.equal(readFileSync(file, 'utf8'), '{"targets": {');
 });
 
 test('a provider installed in the project resolves from the project, incl. ESM-only exports', async (t) => {

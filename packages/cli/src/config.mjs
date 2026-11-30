@@ -24,7 +24,7 @@ import { parseJsonc } from './jsonc.mjs';
  *   1. explicit `--target <t>` (passed in `overrideTarget`)
  *   2. `MIEWEB_TARGET` env var
  *   3. `target` field in mieweb.jsonc
- *   4. `'cloudflare'` (the reference default)
+ *   4. `'mieweb'` (os.mieweb.org)
  *
  * @param {{ cwd?: string, overrideTarget?: string|null }} [opts]
  * @returns {MiewebConfig}
@@ -49,7 +49,7 @@ export function loadConfig(opts = {}) {
   }
 
   const target = /** @type {CloudTarget} */ (
-    opts.overrideTarget || process.env.MIEWEB_TARGET || raw.target || 'cloudflare'
+    opts.overrideTarget || process.env.MIEWEB_TARGET || raw.target || 'mieweb'
   );
 
   const targetConfig = (raw.targets && raw.targets[target]) || {};

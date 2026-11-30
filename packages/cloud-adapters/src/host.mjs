@@ -86,7 +86,9 @@ export async function startLocalHost({ config }) {
   }
 
   // 3. Serve fetch over HTTP.
-  const port = targetConfig.port ?? wrangler?.dev?.port ?? 8787;
+  // The opensource-server image assigns the application port at startup.
+  const hostedPort = config.target === 'mieweb' ? process.env.PORT : undefined;
+  const port = hostedPort ? Number(hostedPort) : targetConfig.port ?? wrangler?.dev?.port ?? 8787;
   const { serve } = await import('@hono/node-server');
   const ctx = makeExecutionContext();
 
