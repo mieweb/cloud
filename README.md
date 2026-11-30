@@ -26,11 +26,12 @@ Packages, split by *what a consumer must install*, not by module:
 
 | Package | Role |
 | ------- | ---- |
+| [`mieweb`](packages/mieweb) | Installable CLI entry point: run `npx mieweb`, or install once with `npm install -g mieweb` and run `mieweb`. Wrangler is optional and fetched on demand for Cloudflare commands. |
 | [`@mieweb/cloud`](packages/cloud) | **Zero dependencies.** The portable contracts (`CloudDatabase`, `CloudBucket`, `CloudKV`, `CloudQueue`, `CloudStatefulNamespace`, `CloudVectorIndex`, `CloudAI`, `CloudContainerNamespace`, `UnsupportedBindingError`) and, at `@mieweb/cloud/workers`, the `DurableObject` base behind the **`mieweb:workers`** import — re-exports `cloudflare:workers` on Cloudflare (workerd export condition), pure-JS base everywhere else. This is the only package a Cloudflare app touches. |
 | [`@mieweb/cloud-adapters`](packages/cloud-adapters) | Off-Cloudflare **adapters** + the Node host harness and migration runner. `./local`: D1→SQLite, R2→filesystem, KV→in-memory, Queues→in-process, Durable Objects→in-process, Vectorize→sqlite-vec. `./os` (os.mieweb.org / self-hosted): D1→libSQL, Vectorize→libSQL vectors, R2→S3/MinIO, KV+Queues→Valkey; ships a `docker-compose.yml`. Backend SDKs are **optional peers** — install only what your target needs. |
-| [`@mieweb/cli`](packages/cli) | The **`mieweb`** CLI. On the `cloudflare` target most commands delegate to `wrangler`; the deploy lifecycle verbs (`deploy`/`dev`/`tail`, plus `login`/`logout`/`whoami`/`destroy`) run through a deploy provider (below). On the `local`/`mieweb` targets it runs the matching adapter via the Node host harness. |
+| [`@mieweb/cli`](packages/cli) | The **`mieweb`** CLI implementation; existing scoped installs remain supported. On the `cloudflare` target most commands delegate to `wrangler`; the deploy lifecycle verbs (`deploy`/`dev`/`tail`, plus `login`/`logout`/`whoami`/`destroy`) run through a deploy provider (below). On the `local`/`mieweb` targets it runs the matching adapter via the Node host harness. |
 | [`@mieweb/deploy-contract`](packages/deploy-contract) | **Zero dependencies.** The provider-agnostic control-plane contract: the `DeployProvider` interface (+ `AuthError`, `RESOURCE_KINDS`) and a `./testkit` conformance suite. The CLI consumes it; deploy backends implement it. |
-| [`@mieweb/deploy-wrangler`](packages/deploy-wrangler) | The **Cloudflare reference** `DeployProvider` — wraps the project's own `wrangler` (install it in your project, or set `MIEWEB_REAL_WRANGLER`). The canonical implementation other providers (opensource-server, future AWS/GCP) are measured against via the test-kit. |
+| [`@mieweb/deploy-wrangler`](packages/deploy-wrangler) | The **Cloudflare reference** `DeployProvider` — uses an existing Wrangler installation or fetches it on demand for Cloudflare commands. Set `MIEWEB_REAL_WRANGLER` for an explicit override. The canonical implementation other providers (opensource-server, future AWS/GCP) are measured against via the test-kit. |
 | [`@mieweb/test-app`](packages/test-app) *(private)* | A tiny worker that exercises **every** contract surface over plain HTTP, plus a cross-target runner. The same worker + the same assertions prove the layer on `cloudflare`, `local`, and `mieweb`. See [Try it](#try-it-the-test-app). |
 
 ## How a consuming app wires it in
@@ -47,6 +48,30 @@ Packages, split by *what a consumer must install*, not by module:
   or runs the local adapters.
 
 ## Using the `mieweb` CLI
+
+Requires Node.js 22.16 or newer. Run directly with `npx`:
+
+```sh
+npx mieweb login
+npx mieweb whoami
+npx mieweb deploy
+```
+
+Or install once and use the command directly:
+
+```sh
+npm install -g mieweb
+mieweb login
+mieweb whoami
+mieweb deploy
+```
+
+Wrangler is optional. Cloudflare commands use an existing project installation
+or fetch Wrangler on demand; `MIEWEB_REAL_WRANGLER` takes precedence as an
+explicit executable override. Installing `mieweb` does not install Wrangler,
+and other targets do not fetch or run it. Login uses the active target's
+provider; Cloudflare is the default. Backend adapter SDKs remain optional
+dependencies installed for the targets that need them.
 
 What the CLI *is* depends on where you point it. **If you're targeting
 Cloudflare (or already know `wrangler`), think of it as a near pass-through:**
@@ -128,7 +153,7 @@ image pipeline, and the `myapp` walkthrough.
 
 ## Status
 
-**0.x — published to npm as `@mieweb/*`; the API may change between minor
+**0.x — published to npm as `mieweb` and `@mieweb/*`; the API may change between minor
 versions.** Cloudflare is fully supported; the `local` Node target
 and the `mieweb` (os.mieweb.org) target both cover D1, R2, KV, Queues, Durable
 Objects, and Vectorize, with Workers AI available when a model backend is

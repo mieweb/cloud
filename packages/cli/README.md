@@ -1,5 +1,15 @@
 # `@mieweb/cli` — the `mieweb` command
 
+Run `npx mieweb`, or install `npm install -g mieweb` and use `mieweb` directly.
+The unscoped [`mieweb`](../mieweb) package is the public entry point;
+`@mieweb/cli` remains available for existing consumers. See the
+[CLI quickstart](../../README.md#using-the-mieweb-cli) for login and command examples.
+
+Wrangler is optional and fetched on demand only for Cloudflare commands when an
+existing installation is unavailable. `MIEWEB_REAL_WRANGLER` takes precedence
+over a project-installed Wrangler. Installing `mieweb` does not install
+Wrangler, and other targets do not fetch or run it.
+
 Target-aware wrapper over `wrangler`. On the `cloudflare` target (default)
 most commands are forwarded verbatim to `wrangler`; the deploy lifecycle verbs
 (`deploy`, `dev`, `tail`, plus `login`/`logout`/`whoami`, and `destroy`) go

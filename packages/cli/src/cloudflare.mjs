@@ -6,8 +6,8 @@ import { runWrangler } from '@mieweb/deploy-wrangler';
  * Used on the `cloudflare` target for commands that don't go through the
  * deploy provider (`d1 migrations apply`, `containers push`, …) so they behave
  * exactly like their wrangler equivalents. Launches wrangler the same way the
- * reference provider does (MIEWEB_REAL_WRANGLER, else the project's wrangler
- * via the active package manager).
+ * reference provider does (MIEWEB_REAL_WRANGLER, then the project's wrangler,
+ * then an optional provider-resolvable peer, otherwise npx on demand).
  *
  * @param {string[]} args arguments to forward to wrangler
  * @param {{ cwd?: string }} [opts]

@@ -1,0 +1,33 @@
+{
+  "name": "mieweb",
+  "version": "0.4.0",
+  "description": "The mieweb command line: log in, develop, and deploy with one package.",
+  "type": "module",
+  "license": "MIT",
+  "author": "MIEWEB",
+  "homepage": "https://github.com/mieweb/cloud#readme",
+  "bugs": "https://github.com/mieweb/cloud/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mieweb/cloud.git",
+    "directory": "packages/mieweb"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "bin": {
+    "mieweb": "./src/index.mjs"
+  },
+  "dependencies": {
+    "@mieweb/cli": "workspace:*"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "prepublishOnly": "node ../../scripts/require-pnpm-publish.mjs"
+  }
+}

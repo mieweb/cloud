@@ -2,7 +2,7 @@
 
 This folder holds [changesets](https://github.com/changesets/changesets): small
 markdown files describing changes that should land in the next release of the
-`@mieweb/*` packages.
+`mieweb` and `@mieweb/*` packages.
 
 ## Adding a changeset
 
@@ -15,7 +15,7 @@ pnpm changeset
 Pick the affected packages and a bump type (patch / minor / major), and write a
 one-line summary. Commit the generated file in this folder alongside your code.
 
-All publishable `@mieweb/*` packages are versioned **together** (see `fixed` in
+The `mieweb` package and all publishable `@mieweb/*` packages are versioned **together** (see `fixed` in
 `config.json`), so one changeset bumps the whole set in lockstep. `@mieweb/test-app`
 is private and ignored.
 

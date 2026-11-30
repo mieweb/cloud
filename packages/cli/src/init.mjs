@@ -7,15 +7,19 @@
  *   wrangler.jsonc          source of truth for bindings (Cloudflare shapes)
  *   mieweb.jsonc            off-Cloudflare driver hints + default target
  *   worker/index.mjs        a normal `export default { fetch }` worker
- *   package.json            wired to @mieweb/cli with dev/deploy scripts
+ *   package.json            wired to mieweb with dev/deploy scripts
  *   .gitignore              ignores .data/ + node_modules
  *
  * Mirrors `wrangler init` / `npm create cloudflare`: it only writes files, then
  * prints next steps. It never installs deps or touches anything outside the
  * target directory.
  */
-import { mkdirSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve, join, basename } from 'node:path';
+
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+// GitHub Packages publishes the scoped PR previews, not the mieweb facade.
+const isPrPreview = /-pr\d+\.\d+$/.test(version);
 
 /**
  * @param {string[]} args  args after the `init` verb (e.g. ['my-app'])
@@ -72,7 +76,8 @@ export function runInit(args, opts = {}) {
       '  npx mieweb --target local dev',
       '',
       'Then deploy to Cloudflare with:',
-      '  npx mieweb deploy',
+      '  npx mieweb --target cloudflare login',
+      '  npx mieweb --target cloudflare deploy',
       '',
     ].join('\n'),
   );
@@ -89,6 +94,7 @@ function sanitizeName(name) {
 }
 
 function packageJson(name) {
+  const dependencyVersion = isPrPreview ? version : `^${version}`;
   return (
     JSON.stringify(
       {
@@ -98,12 +104,12 @@ function packageJson(name) {
         type: 'module',
         scripts: {
           dev: 'mieweb --target local dev',
-          'dev:cf': 'mieweb dev',
-          deploy: 'mieweb deploy',
+          'dev:cf': 'mieweb --target cloudflare dev',
+          deploy: 'mieweb --target cloudflare deploy',
         },
         devDependencies: {
-          '@mieweb/cli': '^0.2.0',
-          '@mieweb/cloud': '^0.2.0',
+          [isPrPreview ? '@mieweb/cli' : 'mieweb']: dependencyVersion,
+          '@mieweb/cloud': dependencyVersion,
         },
       },
       null,
@@ -117,7 +123,7 @@ function wranglerJsonc(name) {
   // wrangler.jsonc is the source of truth for your bindings. On the cloudflare
   // target \`mieweb\` forwards verbatim to wrangler; other targets read these
   // shapes and back each binding with an adapter (see mieweb.jsonc).
-  "$schema": "node_modules/wrangler/config-schema.json",
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
   "name": "${name}",
   "main": "worker/index.mjs",
   "compatibility_date": "2025-01-01",
@@ -139,11 +145,14 @@ function wranglerJsonc(name) {
 }
 
 function miewebJsonc() {
+  const schema = isPrPreview
+    ? 'node_modules/@mieweb/cli/mieweb-config.schema.json'
+    : `https://unpkg.com/@mieweb/cli@${version}/mieweb-config.schema.json`;
   return `{
   // Off-Cloudflare driver hints. wrangler.jsonc stays the source of truth for
   // WHICH bindings exist; this sidecar only says which adapter backs each one
   // per target. Pick a target with \`mieweb --target <t> dev\` or the field below.
-  "$schema": "node_modules/@mieweb/cli/mieweb-config.schema.json",
+  "$schema": "${schema}",
   "wrangler": "./wrangler.jsonc",
   "target": "local",
   "targets": {
@@ -175,7 +184,7 @@ function workerIndex() {
  * A normal Cloudflare worker — \`export default { fetch }\`. The same module runs
  * unchanged on every target:
  *
- *   cloudflare : \`mieweb dev\` (wrangler / Miniflare) with native bindings
+ *   cloudflare : \`mieweb --target cloudflare dev\` (wrangler / Miniflare) with native bindings
  *   local      : \`mieweb --target local dev\` (SQLite + in-memory KV)
  *   mieweb/os  : \`mieweb --target mieweb dev\` (libSQL + Valkey)
  *
@@ -248,7 +257,7 @@ npm install
 npx mieweb --target local dev
 
 # Cloudflare (wrangler / Miniflare)
-npx mieweb dev
+npx mieweb --target cloudflare dev
 \`\`\`
 
 Hit a route:
@@ -260,7 +269,8 @@ curl localhost:8787/hits
 ## Deploy
 
 \`\`\`sh
-npx mieweb deploy        # forwards to wrangler on the cloudflare target
+npx mieweb --target cloudflare login
+npx mieweb --target cloudflare deploy
 \`\`\`
 `;
 }

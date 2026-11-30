@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync, mkdirSync, copyFileSync, symlinkSync, realpathSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runProviderConformance } from '@mieweb/deploy-contract/testkit';
 import provider from '@mieweb/deploy-wrangler';
 
@@ -77,6 +80,95 @@ test('conformance kit does not deploy when the provider fails the structural che
   const report = await runProviderConformance(wrongTarget, { target: 'cloudflare', manifest: {}, live: true });
   assert.equal(deployed, false);
   assert.ok(report.failures.some((f) => /supports/.test(f.name)));
+});
+
+/** Run in a separate process so resolver checks cannot inherit test overrides. */
+function invokeWrangler(cwd, args, { moduleUrl = new URL('./index.mjs', import.meta.url).href, env: extraEnv = {} } = {}) {
+  const env = {
+    ...process.env,
+    WRANGLER_SEND_METRICS: 'false',
+    NO_UPDATE_NOTIFIER: '1',
+    ...extraEnv,
+  };
+  delete env.MIEWEB_REAL_WRANGLER;
+  delete env.NODE_PATH;
+  const source = `
+    import { runWrangler } from ${JSON.stringify(moduleUrl)};
+    const result = await runWrangler(${JSON.stringify(args)}, { cwd: process.cwd() });
+    process.exit(result.code ?? 1);
+  `;
+  return spawnSync(process.execPath, ['--input-type=module', '--eval', source], {
+    cwd,
+    env,
+    encoding: 'utf8',
+    timeout: 30000,
+  });
+}
+
+test('runs npx on demand only when Wrangler is not installed, preserving arguments, cwd, and status', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mieweb-on-demand-wrangler-'));
+  try {
+    // Isolate the provider from workspace installations. Only its mandatory
+    // imports are linked, so this test never reaches an installed real Wrangler.
+    const providerDir = join(dir, 'provider');
+    mkdirSync(join(providerDir, 'node_modules', '@mieweb'), { recursive: true });
+    const providerPath = join(providerDir, 'index.mjs');
+    copyFileSync(new URL('./index.mjs', import.meta.url), providerPath);
+    const req = createRequire(import.meta.url);
+    symlinkSync(fileURLToPath(new URL('../../deploy-contract', import.meta.url)),
+      join(providerDir, 'node_modules', '@mieweb', 'deploy-contract'), 'junction');
+    symlinkSync(dirname(req.resolve('jsonc-parser/package.json')),
+      join(providerDir, 'node_modules', 'jsonc-parser'), 'junction');
+
+    const binDir = join(dir, 'bin');
+    mkdirSync(binDir);
+    const fakeNpx = join(binDir, 'npx');
+    const log = join(dir, 'npx.json');
+    writeFileSync(fakeNpx, `#!${process.execPath}\n` +
+      `require('node:fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));\n` +
+      'process.exit(23);\n');
+    chmodSync(fakeNpx, 0o755);
+    const args = ['deploy', '--env', 'space value', '--dry-run'];
+    const result = invokeWrangler(dir, args, {
+      moduleUrl: pathToFileURL(providerPath).href,
+      env: { PATH: `${binDir}${delimiter}${process.env.PATH ?? ''}` },
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 23, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')), {
+      args: ['--yes', '--package=wrangler@^4.169.1', '--', 'wrangler', ...args],
+      cwd: realpathSync(dir),
+    });
+    assert.match(result.stderr, /running Wrangler on demand for Cloudflare/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('uses a project-installed Wrangler bin without fetching it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mieweb-project-wrangler-'));
+  try {
+    const packageDir = join(dir, 'node_modules', 'wrangler');
+    mkdirSync(join(packageDir, 'bin'), { recursive: true });
+    writeFileSync(join(packageDir, 'package.json'), JSON.stringify({
+      name: 'wrangler',
+      version: '4.0.0',
+      bin: { wrangler: 'bin/project-cli.cjs' },
+    }));
+    // Deliberately not executable: the resolved JS bin must run through Node.
+    writeFileSync(join(packageDir, 'bin', 'project-cli.cjs'),
+      'process.stdout.write(JSON.stringify({ source: "project", args: process.argv.slice(2) }));\n');
+    const result = invokeWrangler(dir, ['whoami', '--account', 'example']);
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      source: 'project',
+      args: ['whoami', '--account', 'example'],
+    });
+    assert.doesNotMatch(result.stderr, /on demand/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 /* ------------------------------------------------------------------ *

@@ -67,10 +67,10 @@ async function main(argv) {
     return 0;
   }
 
-  // Version flags: always show the mieweb version first. On cloudflare we then
-  // let wrangler print its own version below; other targets show mieweb only.
+  // Version is local to this CLI and never needs a provider or tool download.
   if (args[0] === '--version' || args[0] === '-v' || args[0] === '-V') {
     process.stdout.write(`mieweb ${miewebVersion()}\n`);
+    return 0;
   }
 
   // `init` scaffolds a NEW project, so it runs before config resolution (there
