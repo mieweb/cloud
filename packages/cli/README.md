@@ -25,6 +25,25 @@ Select `--target cloudflare` to use Wrangler. The CLI uses
 in that order. Any target can override its deploy provider with
 `targets.<target>.provider` in `mieweb.jsonc`.
 
+## List running containers
+
+On the default `mieweb` target, run this command from any directory to see
+the running containers your account can access on the selected Manager.
+
+```sh
+mieweb containers list
+mieweb containers list --json
+```
+
+The table shows the site ID, container ID, hostname, node and status.
+The command uses the same Manager and credentials as `mieweb whoami`.
+`MIEWEB_OS_SITE_ID` selects a single site and takes precedence over
+`targets.mieweb.siteId` in the project configuration. With neither set,
+the command lists running containers across all sites visible to your account.
+
+On the Cloudflare target, `mieweb --target cloudflare containers list`
+forwards to Wrangler and lists Cloudflare container applications.
+
 ## Images (Cloudflare Containers)
 
 Build container images once, distribute them with **skopeo**

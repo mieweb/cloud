@@ -50,12 +50,14 @@ Packages, split by *what a consumer must install*, not by module:
 ## Using the `mieweb` CLI
 
 Requires Node.js 22.18 or newer. By default, `mieweb login` opens the
-os.mieweb.org Manager in your browser. Check your identity with `whoami`, then
-run `deploy` from your project directory.
+os.mieweb.org Manager in your browser. Check your identity with `whoami` and
+use `containers list` to see the running containers your account can access.
+Run `deploy` from your project directory.
 
 ```sh
 npx mieweb login
 npx mieweb whoami
+npx mieweb containers list
 npx mieweb deploy
 ```
 
@@ -65,12 +67,13 @@ Or install once and use the command directly:
 npm install -g mieweb
 mieweb login
 mieweb whoami
+mieweb containers list
 mieweb deploy
 ```
 
 Commands that use a target print its name to standard error. For commands
 that contact an opensource-server Manager, the same line includes its URL.
-Deploy, tail and destroy also show the site ID when one is configured.
+Deploy, tail, destroy and `containers list` also show the site ID when one is configured.
 Wrangler commands show the named environment selected with `--env` or
 `CLOUDFLARE_ENV`.
 

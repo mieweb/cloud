@@ -2,6 +2,7 @@
 import { pathToFileURL } from 'node:url';
 import { resolve, join, isAbsolute } from 'node:path';
 import { createRequire } from 'node:module';
+import { isIPv4 } from 'node:net';
 import { resolve as resolveFrom } from 'import-meta-resolve';
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -103,31 +104,54 @@ export function formatEnvironment(config, args, env = process.env) {
     return namedEnv ? `${target} (env ${JSON.stringify(namedEnv).slice(1, -1)})` : target;
   }
 
-  if (!providerVerb || verb === 'dev' || !usesOpensourceServer(config)) return target;
+  const listContainers = verb === 'containers' && args[1] === 'list';
+  if ((!providerVerb && !listContainers) || verb === 'dev' || !usesOpensourceServer(config)) return target;
   // The OS provider accepts --instance for interactive auth only. Its other
   // verbs all resolve the Manager from the environment and then target config.
   const instanceArg = verb === 'login' || verb === 'logout' ? optionValues(args, ['--instance'])[0] : undefined;
+  const manager = managerUrl(config, env, instanceArg);
+  if (!manager) return target;
+  if (listContainers || verb === 'deploy' || verb === 'destroy' || verb === 'tail') {
+    const site = configuredSiteId(config, env);
+    if (site) return `${target} (${manager}, site ${site})`;
+  }
+  return `${target} (${manager})`;
+}
+
+/** Canonical Manager base URL and login-cache key, or null for an invalid URL.
+ * @param {MiewebConfig} config
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} [instanceArg]
+ */
+export function managerUrl(config, env, instanceArg) {
   const raw = instanceArg ?? (env.MIEWEB_OS_URL?.trim() || sanitizeTargetConfig(config).instanceUrl);
-  if (typeof raw !== 'string') return target;
+  if (typeof raw !== 'string') return null;
   let url;
   try {
     url = new URL(raw.trim());
   } catch {
-    return target;
+    return null;
   }
-  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return target;
-  if (url.protocol === 'http:' && url.hostname !== 'localhost' && url.hostname !== '[::1]' && !url.hostname.startsWith('127.')) {
-    return target;
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
+  const loopback = url.hostname === 'localhost' || url.hostname === '[::1]' || (isIPv4(url.hostname) && url.hostname.startsWith('127.'));
+  if (url.protocol === 'http:' && !loopback) {
+    return null;
   }
   // Match the Manager's base path, discarding query and fragment data.
   const path = url.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
-  const manager = url.origin + path;
-  if (verb === 'deploy' || verb === 'destroy' || verb === 'tail') {
-    const value = env.MIEWEB_OS_SITE_ID?.trim() || config.targetConfig?.siteId;
-    const site = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
-    if (Number.isSafeInteger(site) && site > 0) return `${target} (${manager}, site ${site})`;
-  }
-  return `${target} (${manager})`;
+  return url.origin + path;
+}
+
+/** Undefined when no site was selected, null when the selection is invalid.
+ * @param {MiewebConfig} config
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {number|null|undefined}
+ */
+export function configuredSiteId(config, env) {
+  const value = env.MIEWEB_OS_SITE_ID?.trim() || config.targetConfig?.siteId;
+  if (value == null || value === '') return undefined;
+  const site = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(site) && site > 0 ? site : null;
 }
 
 /**
