@@ -1,5 +1,14 @@
 # @mieweb/cli
 
+## 0.5.1
+
+### Patch Changes
+
+- 5a66473: Print the active target to standard error before running a target-specific command. Commands using the opensource-server provider also show the selected Manager URL.
+  - @mieweb/cloud-adapters@0.5.1
+  - @mieweb/deploy-contract@0.5.1
+  - @mieweb/deploy-wrangler@0.5.1
+
 ## 0.5.0
 
 ### Minor Changes
