@@ -1,7 +1,7 @@
 {
   "name": "@mieweb/cli",
   "version": "0.4.0",
-  "description": "`mieweb` CLI — a thin, target-aware wrapper over wrangler. On the cloudflare target it delegates verbatim to the real wrangler binary; on other targets it drives the matching @mieweb adapter (e.g. the local Node host harness).",
+  "description": "The mieweb CLI for os.mieweb.org, local development, and Cloudflare Workers.",
   "type": "module",
   "license": "MIT",
   "author": "MIEWEB",
@@ -24,7 +24,7 @@
     "serverless"
   ],
   "engines": {
-    "node": ">=22.16.0"
+    "node": ">=22.18.0"
   },
   "bin": {
     "mieweb": "./src/index.mjs"
@@ -33,6 +33,7 @@
     "@mieweb/cloud-adapters": "workspace:*",
     "@mieweb/deploy-contract": "workspace:*",
     "@mieweb/deploy-wrangler": "workspace:*",
+    "@mieweb/os-cloud-provider": "~2026.10.4",
     "import-meta-resolve": "^4.2.0",
     "jsonc-parser": "^3.3.1"
   },

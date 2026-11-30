@@ -32,6 +32,12 @@ try {
   }
   assert.ok(packages.has('mieweb'), 'the public mieweb package must be packed');
 
+  // The external OS provider may depend on an earlier deploy-contract. Serve
+  // its published versions alongside (and overridden by) the workspace tarball.
+  const publicRegistry = 'https://registry.npmjs.org/';
+  const contractMetadata = await fetch(new URL('@mieweb/deploy-contract', publicRegistry));
+  assert.equal(contractMetadata.status, 200, 'fetch published deploy-contract versions');
+  const publishedContracts = (await contractMetadata.json()).versions;
   registry = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname).slice(1);
     if (path.startsWith('tarballs/')) {
@@ -44,8 +50,14 @@ try {
     } else if (packages.has(path)) {
       const { manifest, file } = packages.get(path);
       const version = { ...manifest, dist: { tarball: `${registryUrl}tarballs/${file.split('/').pop()}` } };
+      const versions = path === '@mieweb/deploy-contract' ? { ...publishedContracts } : {};
+      versions[manifest.version] = version;
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ name: manifest.name, 'dist-tags': { latest: manifest.version }, versions: { [manifest.version]: version } }));
+      res.end(JSON.stringify({ name: manifest.name, 'dist-tags': { latest: manifest.version }, versions }));
+      return;
+    } else if (path === '@mieweb/os-cloud-provider') {
+      res.writeHead(302, { location: new URL(path, publicRegistry).href });
+      res.end();
       return;
     }
     res.writeHead(404, { 'content-type': 'application/json' });
@@ -54,7 +66,7 @@ try {
   await new Promise((resolveListen) => registry.listen(0, '127.0.0.1', resolveListen));
   const registryUrl = `http://127.0.0.1:${registry.address().port}/`;
   const npmrc = join(temp, 'npmrc');
-  writeFileSync(npmrc, `registry=https://registry.npmjs.org/\n@mieweb:registry=${registryUrl}\n`);
+  writeFileSync(npmrc, `registry=${publicRegistry}\n@mieweb:registry=${registryUrl}\nreplace-registry-host=never\n`);
   const env = {
     ...process.env,
     npm_config_userconfig: npmrc,
@@ -94,26 +106,44 @@ try {
   mkdirSync(empty);
   const localBin = join(local, 'node_modules', '.bin', 'mieweb');
   assert.ok(realpathSync(localBin).startsWith(realpathSync(join(local, 'node_modules'))));
-  const localVersion = await run(localBin, ['--target', 'mieweb', '--version'], empty);
+  const localVersion = await run(localBin, ['--version'], empty);
   checkVersion(localVersion.stdout);
   assertNoWrangler(local);
   console.log('ok npm install mieweb + npx mieweb (no Wrangler installed)');
 
+  const authHome = join(temp, 'auth-home');
+  mkdirSync(authHome);
+  const authEnv = {
+    ...env,
+    HOME: authHome,
+    XDG_CONFIG_HOME: join(authHome, '.config'),
+    MIEWEB_REAL_WRANGLER: join(authHome, 'missing-wrangler'),
+  };
+  delete authEnv.MIEWEB_OS_CREDENTIALS;
+  delete authEnv.MIEWEB_OS_TOKEN;
+  delete authEnv.MIEWEB_OS_URL;
+  await assert.rejects(exec(localBin, ['whoami'], { cwd: empty, env: authEnv }), (err) => {
+    assert.equal(err.code, 1);
+    assert.match(err.stdout, /Not authenticated — provider "opensource-server"/);
+    return true;
+  });
+  console.log('ok unconfigured mieweb whoami uses opensource-server');
+
   const providerProject = join(temp, 'provider-project');
   mkdirSync(providerProject);
   writeFileSync(join(providerProject, 'mieweb.jsonc'), JSON.stringify({
-    target: 'mieweb', targets: { mieweb: { provider: './provider.mjs' } },
+    targets: { mieweb: { provider: './provider.mjs' } },
   }));
   writeFileSync(join(providerProject, 'provider.mjs'), `export default {
     name: 'fixture', supports: (target) => target === 'mieweb',
     deploy: async () => ({ resources: [], url: 'https://fixture.invalid' }),
   };\n`);
-  const fixtureDeploy = await run(localBin, ['--target', 'mieweb', 'deploy'], providerProject);
+  const fixtureDeploy = await exec(localBin, ['deploy'], { cwd: providerProject, env: authEnv });
   assert.match(fixtureDeploy.stdout, /https:\/\/fixture\.invalid/);
   assertNoWrangler(local);
   console.log('ok mieweb provider dispatch without Wrangler (local fixture only)');
 
-  const npxVersion = await run('npx', ['--yes', `--package=${facade.file}`, '--', 'mieweb', '--target', 'mieweb', '--version'], empty);
+  const npxVersion = await run('npx', ['--yes', `--package=${facade.file}`, '--', 'mieweb', '--version'], empty);
   checkVersion(npxVersion.stdout);
   assert.equal(existsSync(join(empty, 'node_modules')), false);
   console.log('ok npx mieweb (no project installation)');
@@ -125,7 +155,7 @@ try {
   const globalEnv = { ...env, PATH: `${join(prefix, 'bin')}:${env.PATH}` };
   const globalHelp = await exec('mieweb', ['--help'], { cwd: empty, env: globalEnv });
   assert.match(globalHelp.stdout, /Usage:/);
-  const globalVersion = await exec('mieweb', ['--target', 'mieweb', '--version'], { cwd: empty, env: globalEnv });
+  const globalVersion = await exec('mieweb', ['--version'], { cwd: empty, env: globalEnv });
   checkVersion(globalVersion.stdout);
   assertNoWrangler(join(prefix, 'lib'));
   assert.equal(existsSync(join(empty, 'package.json')), false);

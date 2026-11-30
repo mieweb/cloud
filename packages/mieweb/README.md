@@ -1,7 +1,10 @@
 # `mieweb`
 
 The command-line entry point for [mieweb/cloud](https://github.com/mieweb/cloud).
-Requires Node.js 22.16 or newer.
+Requires Node.js 22.18 or newer.
+
+Sign in to os.mieweb.org through your browser, check the active account, and
+deploy from your project directory.
 
 ```sh
 npx mieweb login
@@ -18,12 +21,13 @@ mieweb whoami
 mieweb deploy
 ```
 
-Wrangler is optional. Cloudflare commands use a project-installed Wrangler when
-present, or fetch it on demand. `MIEWEB_REAL_WRANGLER` takes precedence as an
-explicit executable override. Installing `mieweb` does not install Wrangler,
-and other targets do not fetch or run it. Login uses the active target's
-provider; Cloudflare is the default. Select a target with `--target`,
-`MIEWEB_TARGET`, or `mieweb.jsonc`.
+The default target is `mieweb` (os.mieweb.org). For CI, set `MIEWEB_OS_TOKEN`
+to a Manager API key. To select another target, use `--target`, `MIEWEB_TARGET`,
+or `target` in `mieweb.jsonc`, in that order.
+
+Cloudflare users can run `mieweb --target cloudflare login` and
+`mieweb --target cloudflare deploy`. Only the Cloudflare target uses Wrangler,
+which the CLI can fetch on demand.
 
 This package runs the existing `@mieweb/cli` implementation. See the
 [CLI documentation](https://github.com/mieweb/cloud/tree/main/packages/cli) for

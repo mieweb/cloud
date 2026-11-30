@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * `mieweb` — target-aware wrapper over wrangler.
+ * `mieweb` — develop and deploy on os.mieweb.org by default.
  *
  *   mieweb dev
  *   mieweb deploy
  *   mieweb tail
- *   mieweb d1 migrations apply bluehive-hum
+ *   mieweb --target local d1 migrations apply bluehive-hum
  *
- * On the `cloudflare` target (the default) most commands are forwarded verbatim
+ * On the explicit `cloudflare` target most commands are forwarded verbatim
  * to the real `wrangler` binary. The deploy lifecycle verbs (`deploy`, `dev`,
  * `tail`, plus `login`/`logout`/`whoami`/`destroy`) instead run through a
  * pluggable deploy provider (`@mieweb/deploy-contract`); the Cloudflare
@@ -26,9 +26,7 @@ import { delegateToWrangler } from './cloudflare.mjs';
 import { runHostTarget } from './local.mjs';
 import { runInit } from './init.mjs';
 import { runImagesCommand, runRegistryCommand } from './images.mjs';
-import { PROVIDER_VERBS, resolveProvider, runProviderVerb } from './provider.mjs';
-
-/** Verbs handled by the deploy-contract provider layer. */
+import { PROVIDER_VERBS, resolveProvider, runProviderVerb, usesOpensourceServer } from './provider.mjs';
 
 /** Read this CLI's version from its package.json. */
 function miewebVersion() {
@@ -101,11 +99,8 @@ async function main(argv) {
   }
 
   // Deploy-contract verbs route through a DeployProvider when one resolves for
-  // the active target: deploy, dev, tail, login, logout, whoami, destroy (see
-  // PROVIDER_VERBS). Cloudflare resolves to the wrangler reference provider;
-  // other targets can name a provider package in mieweb.jsonc
-  // (`targets[t].provider`). Everything else (d1 migrations, etc.) and any
-  // target without a provider falls through to the legacy paths below.
+  // the active target. The opensource-server provider handles the remote
+  // lifecycle. Its development server runs on the Node host harness below.
   if (/** @type {readonly string[]} */ (PROVIDER_VERBS).includes(args[0])) {
     let provider = null;
     try {
@@ -114,7 +109,8 @@ async function main(argv) {
       console.error(`mieweb: ${err?.message ?? err}`);
       return 1;
     }
-    if (provider) {
+    const useHostDev = args[0] === 'dev' && !provider?.dev && usesOpensourceServer(config);
+    if (provider && !useHostDev) {
       return runProviderVerb(
         /** @type {import('./provider.mjs').ProviderVerb} */ (args[0]),
         provider,
@@ -146,15 +142,15 @@ async function main(argv) {
 function printHelp() {
   process.stdout.write(
     [
-      'mieweb — target-aware wrapper over wrangler',
+      'mieweb — develop and deploy on os.mieweb.org',
       '',
       'Usage:',
-      '  mieweb [--target <cloudflare|local|mieweb>] <command> [...args]',
+      '  mieweb [--target <mieweb|local|cloudflare>] <command> [...args]',
       '',
       'Targets:',
-      '  cloudflare (default)  Forward the command verbatim to wrangler.',
+      '  mieweb (default)      Log in and deploy to os.mieweb.org.',
       '  local                 Run against the local Node host harness / adapters.',
-      '  mieweb                Run against os.mieweb.org adapters (libSQL/S3/Valkey).',
+      '  cloudflare            Use Wrangler for Cloudflare Workers.',
       '',
       'Common commands:',
       '  mieweb init [dir]                   Scaffold a new mieweb project.',
@@ -164,18 +160,18 @@ function printHelp() {
       '  mieweb dev                          Start a dev server for the active target.',
       "  mieweb deploy                       Deploy via the active target's provider.",
       '  mieweb tail                         Stream logs from the deployed worker.',
-      '  mieweb d1 migrations apply <db>     Apply ./migrations to the target DB.',
+      '  mieweb --target local d1 migrations apply <db>   Apply local SQLite migrations.',
       '  mieweb images build|push|inspect|status   Build & skopeo-push container images.',
       '  mieweb registry login|logout        skopeo login to the target registry.',
       '',
       'Selecting a target:',
       '  mieweb --target local dev           Flag form.',
-      '  mieweb --target mieweb dev          Run the os.mieweb.org adapters.',
+      '  mieweb --target cloudflare deploy   Deploy to Cloudflare with Wrangler.',
       '  MIEWEB_TARGET=local mieweb dev      Env form.',
       '  (or set "target" in mieweb.jsonc)',
       '',
       'Escape hatch:',
-      '  MIEWEB_REAL_WRANGLER=/path/to/wrangler mieweb deploy',
+      '  MIEWEB_REAL_WRANGLER=/path/to/wrangler mieweb --target cloudflare deploy',
       '',
     ].join('\n'),
   );

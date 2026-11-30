@@ -70,26 +70,27 @@ export function runInit(args, opts = {}) {
     [
       `Created a mieweb project in ${where}`,
       '',
-      'Next steps:',
       ...(dirArg === '.' ? [] : [`  cd ${dirArg}`]),
-      '  npm install            # or: pnpm install',
-      '  npx mieweb --target local dev',
+      '  npm install',
+      '  npm run dev            # run locally',
       '',
-      'Then deploy to Cloudflare with:',
-      '  npx mieweb --target cloudflare login',
-      '  npx mieweb --target cloudflare deploy',
+      'Deploy to os.mieweb.org',
+      '  npx mieweb login',
+      '  npm run deploy',
       '',
     ].join('\n'),
   );
   return 0;
 }
 
-/** npm package names must be lowercase, url-safe. */
+/** The Manager uses the app name as a DNS label. */
 function sanitizeName(name) {
   const cleaned = name
     .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^[-_.]+|[-_.]+$/g, '');
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 63)
+    .replace(/-+$/, '');
   return cleaned || 'mieweb-app';
 }
 
@@ -105,11 +106,18 @@ function packageJson(name) {
         scripts: {
           dev: 'mieweb --target local dev',
           'dev:cf': 'mieweb --target cloudflare dev',
-          deploy: 'mieweb --target cloudflare deploy',
+          deploy: 'mieweb deploy',
+          start: 'mieweb --target mieweb dev',
         },
-        devDependencies: {
+        // The opensource-server cloud image runs the start script in production.
+        dependencies: {
           [isPrPreview ? '@mieweb/cli' : 'mieweb']: dependencyVersion,
           '@mieweb/cloud': dependencyVersion,
+          '@libsql/client': '^0.14.0',
+          ioredis: '^5.4.1',
+        },
+        devDependencies: {
+          'better-sqlite3': '^13.0.0',
         },
       },
       null,
@@ -154,7 +162,7 @@ function miewebJsonc() {
   // per target. Pick a target with \`mieweb --target <t> dev\` or the field below.
   "$schema": "${schema}",
   "wrangler": "./wrangler.jsonc",
-  "target": "local",
+  "target": "mieweb",
   "targets": {
     // local: in-process Node adapters, zero external services.
     "local": {
@@ -165,12 +173,12 @@ function miewebJsonc() {
       }
     },
 
-    // mieweb (os.mieweb.org): libSQL + Valkey. Bring the backing services up
-    // with the docker-compose.yml from @mieweb/cloud-adapters.
+    // The cloud image on os.mieweb.org runs libSQL and Valkey alongside the app.
+    // For development on your machine, use @mieweb/cloud-adapters/docker-compose.yml.
     "mieweb": {
       "port": 8787,
       "bindings": {
-        "DB": { "driver": "libsql", "url": "http://localhost:8080" },
+        "DB": { "driver": "libsql", "url": "http://127.0.0.1:8080" },
         "CACHE": { "driver": "valkey", "host": "127.0.0.1", "port": 6379, "namespace": "app" }
       }
     }
@@ -267,6 +275,18 @@ curl localhost:8787/hits
 \`\`\`
 
 ## Deploy
+
+The default target is os.mieweb.org. Sign in through your browser, then
+deploy the project from this directory.
+
+\`\`\`sh
+npx mieweb login
+npx mieweb whoami
+npm run deploy
+\`\`\`
+
+To deploy to Cloudflare, configure your Cloudflare bindings in
+\`wrangler.jsonc\` and select that target explicitly.
 
 \`\`\`sh
 npx mieweb --target cloudflare login
