@@ -58,6 +58,72 @@ export function usesOpensourceServer(config) {
 }
 
 /**
+ * Read a named CLI option without interpreting the remaining arguments.
+ * A present but empty option returns '' so it never identifies a fallback
+ * environment that the provider would not actually use.
+ * @param {readonly string[]} args
+ * @param {string[]} names
+ */
+function optionValue(args, names) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (names.includes(arg)) return args[i + 1]?.startsWith('-') ? '' : args[i + 1] ?? '';
+    const separator = arg.indexOf('=');
+    if (separator !== -1 && names.includes(arg.slice(0, separator))) return arg.slice(separator + 1);
+  }
+  return undefined;
+}
+
+/**
+ * Describe the environment a command will use, before dispatch. Only attach
+ * provider-specific details to verbs handled by that provider.
+ * @param {MiewebConfig} config
+ * @param {readonly string[]} args Full command after removing the CLI's --target.
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export function formatEnvironment(config, args, env = process.env) {
+  const [verb] = args;
+  // A project can choose its own target name; keep it on one terminal line.
+  const target = JSON.stringify(String(config.target)).slice(1, -1);
+  const providerVerb = /** @type {readonly string[]} */ (PROVIDER_VERBS).includes(verb);
+
+  if (config.target === 'cloudflare') {
+    const localCommand = verb === 'registry' || (verb === 'images' && args[1] !== 'push');
+    const wranglerHandlesVerb = !providerVerb || (providerSpecifier(config) === BUILTIN_PROVIDERS.cloudflare && verb !== 'destroy');
+    if (localCommand || !wranglerHandlesVerb) return target;
+    const end = args.indexOf('--');
+    const namedEnv = optionValue(end < 0 ? args : args.slice(0, end), ['--env', '-e']) ?? env.CLOUDFLARE_ENV;
+    return namedEnv ? `${target} (env ${JSON.stringify(namedEnv).slice(1, -1)})` : target;
+  }
+
+  if (!providerVerb || verb === 'dev' || !usesOpensourceServer(config)) return target;
+  // The OS provider accepts --instance for interactive auth only. Its other
+  // verbs all resolve the Manager from the environment and then target config.
+  const instanceArg = verb === 'login' || verb === 'logout' ? optionValue(args, ['--instance']) : undefined;
+  const raw = instanceArg ?? (env.MIEWEB_OS_URL?.trim() || sanitizeTargetConfig(config).instanceUrl);
+  if (typeof raw !== 'string') return target;
+  let url;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return target;
+  }
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return target;
+  if (url.protocol === 'http:' && url.hostname !== 'localhost' && url.hostname !== '[::1]' && !url.hostname.startsWith('127.')) {
+    return target;
+  }
+  // Match the Manager's base path, discarding query and fragment data.
+  const path = url.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+  const manager = url.origin + path;
+  if (verb === 'deploy' || verb === 'destroy' || verb === 'tail') {
+    const value = env.MIEWEB_OS_SITE_ID?.trim() || config.targetConfig?.siteId;
+    const site = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+    if (Number.isSafeInteger(site) && site > 0) return `${target} (${manager}, site ${site})`;
+  }
+  return `${target} (${manager})`;
+}
+
+/**
  * Normalize a dynamically-imported module into a `DeployProvider`, honoring the
  * contract's `DeployProviderModule` convention (a `default` provider or a
  * `createProvider(env)` factory).
