@@ -95,6 +95,7 @@ test('target display shows Wrangler named environments on delegated commands', (
     assert.equal(formatEnvironment(config, args, env), 'cloudflare (env stage)');
   }
   assert.equal(formatEnvironment(config, ['deploy', '--', '--env=worker-arg'], env), 'cloudflare (env production)');
+  assert.equal(formatEnvironment(config, ['deploy', '--env=first', '-e', 'second'], env), 'cloudflare');
   assert.equal(formatEnvironment(config, ['registry', 'login', '--env=stage'], env), 'cloudflare');
   assert.equal(formatEnvironment(config, ['images', 'status'], env), 'cloudflare');
   assert.equal(formatEnvironment(config, ['deploy'], {}), 'cloudflare');

@@ -58,20 +58,25 @@ export function usesOpensourceServer(config) {
 }
 
 /**
- * Read a named CLI option without interpreting the remaining arguments.
+ * Read occurrences of a named CLI option without interpreting other arguments.
  * A present but empty option returns '' so it never identifies a fallback
  * environment that the provider would not actually use.
  * @param {readonly string[]} args
  * @param {string[]} names
  */
-function optionValue(args, names) {
+function optionValues(args, names) {
+  const values = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (names.includes(arg)) return args[i + 1]?.startsWith('-') ? '' : args[i + 1] ?? '';
-    const separator = arg.indexOf('=');
-    if (separator !== -1 && names.includes(arg.slice(0, separator))) return arg.slice(separator + 1);
+    if (names.includes(arg)) {
+      const next = args[i + 1];
+      values.push(next && !next.startsWith('-') ? next : '');
+    } else {
+      const separator = arg.indexOf('=');
+      if (separator !== -1 && names.includes(arg.slice(0, separator))) values.push(arg.slice(separator + 1));
+    }
   }
-  return undefined;
+  return values;
 }
 
 /**
@@ -92,14 +97,16 @@ export function formatEnvironment(config, args, env = process.env) {
     const wranglerHandlesVerb = !providerVerb || (providerSpecifier(config) === BUILTIN_PROVIDERS.cloudflare && verb !== 'destroy');
     if (localCommand || !wranglerHandlesVerb) return target;
     const end = args.indexOf('--');
-    const namedEnv = optionValue(end < 0 ? args : args.slice(0, end), ['--env', '-e']) ?? env.CLOUDFLARE_ENV;
+    const [selected, repeated] = optionValues(end < 0 ? args : args.slice(0, end), ['--env', '-e']);
+    if (repeated !== undefined) return target; // Wrangler rejects repeated environments.
+    const namedEnv = selected ?? env.CLOUDFLARE_ENV;
     return namedEnv ? `${target} (env ${JSON.stringify(namedEnv).slice(1, -1)})` : target;
   }
 
   if (!providerVerb || verb === 'dev' || !usesOpensourceServer(config)) return target;
   // The OS provider accepts --instance for interactive auth only. Its other
   // verbs all resolve the Manager from the environment and then target config.
-  const instanceArg = verb === 'login' || verb === 'logout' ? optionValue(args, ['--instance']) : undefined;
+  const instanceArg = verb === 'login' || verb === 'logout' ? optionValues(args, ['--instance'])[0] : undefined;
   const raw = instanceArg ?? (env.MIEWEB_OS_URL?.trim() || sanitizeTargetConfig(config).instanceUrl);
   if (typeof raw !== 'string') return target;
   let url;
