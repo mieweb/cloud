@@ -62,6 +62,10 @@ try {
     WRANGLER_SEND_METRICS: 'false',
     CI: 'true',
   };
+  // setup-node sets the uppercase form in the release job. Keep the fixture's
+  // npmrc and cache authoritative even if the runner provides either setting.
+  delete env.NPM_CONFIG_USERCONFIG;
+  delete env.NPM_CONFIG_CACHE;
   delete env.MIEWEB_REAL_WRANGLER;
   delete env.MIEWEB_TARGET;
   const run = (cmd, args, cwd) => exec(cmd, args, { cwd, env, maxBuffer: 4 * 1024 * 1024 });
