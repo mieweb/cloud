@@ -90,6 +90,21 @@ jobs:
           done
           ls "$RUNNER_TEMP/tarballs"
 
+      # Preview consumers route the entire @mieweb scope to GitHub Packages.
+      # Bundle the npmjs provider, nesting its released contract beneath it so
+      # the CLI can still use the preview contract. Release tarballs use npmjs.
+      - name: Bundle the public npm provider in the CLI preview
+        run: |
+          staging="$RUNNER_TEMP/cli-preview"
+          mkdir -p "$staging"
+          tar -xzf "$RUNNER_TEMP"/tarballs/mieweb-cli-*.tgz -C "$staging"
+          version=$(node -p "require('./packages/cli/node_modules/@mieweb/os-cloud-provider/package.json').version")
+          npm install --prefix "$staging" --install-strategy=nested --ignore-scripts --no-audit --no-fund "@mieweb/os-cloud-provider@$version"
+          mv "$staging/node_modules" "$staging/package/"
+          cd "$staging/package"
+          npm pkg set 'bundleDependencies[0]=@mieweb/os-cloud-provider'
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/tarballs"
+
       - uses: actions/upload-artifact@v4
         with:
           name: tarballs
