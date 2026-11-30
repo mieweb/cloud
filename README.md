@@ -68,6 +68,18 @@ mieweb whoami
 mieweb deploy
 ```
 
+Commands that use a target print its name to standard error. For commands
+that contact an opensource-server Manager, the same line includes its URL.
+Deploy, tail and destroy also show the site ID when one is configured.
+Wrangler commands show the named environment selected with `--env` or
+`CLOUDFLARE_ENV`.
+
+```console
+$ npx mieweb whoami
+[mieweb] Target: mieweb (https://manager.os.mieweb.org)
+Authenticated as alex (login) — provider "opensource-server".
+```
+
 For CI, set `MIEWEB_OS_TOKEN` to a Manager API key. The first deploy uses your
 only available site or prompts you to choose one. Set `MIEWEB_OS_SITE_ID` or
 `targets.mieweb.siteId` in `mieweb.jsonc` to select it in advance. For a new

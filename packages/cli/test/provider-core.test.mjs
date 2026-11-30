@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildContext, resolveProvider } from '../src/provider.mjs';
+import { buildContext, formatEnvironment, resolveProvider } from '../src/provider.mjs';
 import { delegateToWrangler } from '../src/cloudflare.mjs';
 import { loadConfig } from '../src/config.mjs';
 
@@ -62,6 +62,44 @@ test('the default OS provider uses the public Manager and honors an explicit ins
     dispose();
     assert.equal(context.targetConfig.instanceUrl, expected);
   }
+});
+
+test('target display follows the Manager and site selected for each OS command', () => {
+  const config = { target: 'mieweb', targetConfig: { instanceUrl: 'https://config.example.org', siteId: 7 } };
+  const env = { MIEWEB_OS_URL: ' https://manager.example.org/cluster/api/v1/?key=hidden#fragment ', MIEWEB_OS_SITE_ID: '12' };
+  const args = ['--instance', 'http://localhost:3000/other/'];
+  for (const verb of ['login', 'logout']) {
+    assert.equal(formatEnvironment(config, [verb, ...args], env), 'mieweb (http://localhost:3000/other)');
+    assert.equal(formatEnvironment(config, [verb, '--instance=https://flag.example.org'], env), 'mieweb (https://flag.example.org)');
+    assert.equal(formatEnvironment(config, [verb, '--instance'], env), 'mieweb');
+  }
+  assert.equal(formatEnvironment(config, ['whoami', ...args], env), 'mieweb (https://manager.example.org/cluster)');
+  for (const verb of ['deploy', 'destroy', 'tail']) {
+    assert.equal(formatEnvironment(config, [verb, ...args], env), 'mieweb (https://manager.example.org/cluster, site 12)');
+    assert.equal(formatEnvironment(config, [verb], {}), 'mieweb (https://config.example.org, site 7)');
+  }
+  assert.equal(formatEnvironment({ target: 'mieweb', targetConfig: {} }, ['whoami'], {}), 'mieweb (https://manager.os.mieweb.org)');
+  for (const invalid of ['not-a-url', 'ftp://bad.example.org', 'https://user:secret@hidden.example.org', 'http://insecure.example.org']) {
+    assert.equal(formatEnvironment(config, ['whoami'], { MIEWEB_OS_URL: invalid }), 'mieweb');
+  }
+  for (const verb of ['dev', 'registry', 'images', 'd1']) assert.equal(formatEnvironment(config, [verb], env), 'mieweb');
+  for (const target of ['local', 'preview', 'mieweb']) {
+    assert.equal(formatEnvironment({ target, targetConfig: { provider: './custom.mjs' } }, ['whoami'], env), target);
+  }
+});
+
+test('target display shows Wrangler named environments on delegated commands', () => {
+  const config = { target: 'cloudflare', targetConfig: {} };
+  const env = { CLOUDFLARE_ENV: 'production' };
+  for (const args of [['deploy', '--env', 'stage'], ['d1', 'list', '-e', 'stage'], ['images', 'push', '--env=stage']]) {
+    assert.equal(formatEnvironment(config, args, env), 'cloudflare (env stage)');
+  }
+  assert.equal(formatEnvironment(config, ['deploy', '--', '--env=worker-arg'], env), 'cloudflare (env production)');
+  assert.equal(formatEnvironment(config, ['deploy', '--env=first', '-e', 'second'], env), 'cloudflare');
+  assert.equal(formatEnvironment(config, ['registry', 'login', '--env=stage'], env), 'cloudflare');
+  assert.equal(formatEnvironment(config, ['images', 'status'], env), 'cloudflare');
+  assert.equal(formatEnvironment(config, ['deploy'], {}), 'cloudflare');
+  assert.equal(formatEnvironment({ ...config, targetConfig: { provider: './custom.mjs' } }, ['deploy', '--env=stage'], env), 'cloudflare');
 });
 
 test('remembering a site edits only the selected sidecar target and keeps comments and user edits', async (t) => {

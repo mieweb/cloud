@@ -26,7 +26,7 @@ import { delegateToWrangler } from './cloudflare.mjs';
 import { runHostTarget } from './local.mjs';
 import { runInit } from './init.mjs';
 import { runImagesCommand, runRegistryCommand } from './images.mjs';
-import { PROVIDER_VERBS, resolveProvider, runProviderVerb, usesOpensourceServer } from './provider.mjs';
+import { formatEnvironment, PROVIDER_VERBS, resolveProvider, runProviderVerb, usesOpensourceServer } from './provider.mjs';
 
 /** Read this CLI's version from its package.json. */
 function miewebVersion() {
@@ -78,6 +78,7 @@ async function main(argv) {
   }
 
   const config = loadConfig({ overrideTarget });
+  process.stderr.write(`[mieweb] Target: ${formatEnvironment(config, args)}\n`);
 
   // Container image plumbing (build once, skopeo copy — container-plan.md M2).
   // `images push` on the cloudflare target delegates to wrangler's managed

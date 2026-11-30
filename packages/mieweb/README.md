@@ -3,8 +3,8 @@
 The command-line entry point for [mieweb/cloud](https://github.com/mieweb/cloud).
 Requires Node.js 22.18 or newer.
 
-Sign in to os.mieweb.org through your browser, check the active account, and
-deploy from your project directory.
+Sign in to os.mieweb.org through your browser, check the active target, Manager
+URL and account with `whoami`, and deploy from your project directory.
 
 ```sh
 npx mieweb login

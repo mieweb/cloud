@@ -80,6 +80,7 @@ try {
   delete env.NPM_CONFIG_CACHE;
   delete env.MIEWEB_REAL_WRANGLER;
   delete env.MIEWEB_TARGET;
+  delete env.CLOUDFLARE_ENV;
   const run = (cmd, args, cwd) => exec(cmd, args, { cwd, env, maxBuffer: 4 * 1024 * 1024 });
   const facade = packages.get('mieweb');
   const checkVersion = (stdout) => {
@@ -102,12 +103,14 @@ try {
   assertNoWrangler(local);
   const help = await run('npx', ['--no-install', 'mieweb', '--help'], local);
   assert.match(help.stdout, /Usage:/);
+  assert.doesNotMatch(help.stderr, /\[mieweb\] Target:/);
   const empty = join(temp, 'empty');
   mkdirSync(empty);
   const localBin = join(local, 'node_modules', '.bin', 'mieweb');
   assert.ok(realpathSync(localBin).startsWith(realpathSync(join(local, 'node_modules'))));
   const localVersion = await run(localBin, ['--version'], empty);
   checkVersion(localVersion.stdout);
+  assert.doesNotMatch(localVersion.stderr, /\[mieweb\] Target:/);
   assertNoWrangler(local);
   console.log('ok npm install mieweb + npx mieweb (no Wrangler installed)');
 
@@ -124,7 +127,8 @@ try {
   delete authEnv.MIEWEB_OS_URL;
   await assert.rejects(exec(localBin, ['whoami'], { cwd: empty, env: authEnv }), (err) => {
     assert.equal(err.code, 1);
-    assert.match(err.stdout, /Not authenticated — provider "opensource-server"/);
+    assert.equal(err.stdout.trim(), 'Not authenticated — provider "opensource-server".');
+    assert.match(err.stderr, /^\[mieweb\] Target: mieweb \(https:\/\/manager\.os\.mieweb\.org\)$/m);
     return true;
   });
   console.log('ok unconfigured mieweb whoami uses opensource-server');
@@ -140,6 +144,7 @@ try {
   };\n`);
   const fixtureDeploy = await exec(localBin, ['deploy'], { cwd: providerProject, env: authEnv });
   assert.match(fixtureDeploy.stdout, /https:\/\/fixture\.invalid/);
+  assert.match(fixtureDeploy.stderr, /^\[mieweb\] Target: mieweb$/m);
   assertNoWrangler(local);
   console.log('ok mieweb provider dispatch without Wrangler (local fixture only)');
 
@@ -165,6 +170,7 @@ try {
   // either the project or global mieweb installation.
   const cfHelp = await run(localBin, ['--target', 'cloudflare', 'd1', '--help'], empty);
   assert.match(cfHelp.stdout, /wrangler d1/);
+  assert.match(cfHelp.stderr, /^\[mieweb\] Target: cloudflare$/m);
   assertNoWrangler(local);
   assertNoWrangler(join(prefix, 'lib'));
   assert.equal(existsSync(join(empty, 'node_modules')), false);
