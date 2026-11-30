@@ -1,5 +1,17 @@
 # @mieweb/cli
 
+## 0.5.0
+
+### Minor Changes
+
+- 0f7306d: Use os.mieweb.org by default for login and deployment, including in newly scaffolded projects. To continue using Cloudflare, set `"target": "cloudflare"` in `mieweb.jsonc` or pass `--target cloudflare`. The bundled opensource-server provider requires Node.js 22.18 or newer.
+
+### Patch Changes
+
+- @mieweb/cloud-adapters@0.5.0
+- @mieweb/deploy-contract@0.5.0
+- @mieweb/deploy-wrangler@0.5.0
+
 ## 0.4.0
 
 ### Patch Changes
