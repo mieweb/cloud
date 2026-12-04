@@ -25,6 +25,38 @@ Select `--target cloudflare` to use Wrangler. The CLI uses
 in that order. Any target can override its deploy provider with
 `targets.<target>.provider` in `mieweb.jsonc`.
 
+## Run a command in a Manager guest
+
+Sign in with `mieweb login`, or set `MIEWEB_OS_TOKEN` in CI. Use the numeric site
+ID and Manager container ID of a running guest you have permission to execute in.
+The guest can have just an HTTP route.
+
+```sh
+mieweb exec --site 2 --container 41 -- node --version
+mieweb exec --site 2 --container 41 -- node -e 'process.exit(17)'
+```
+
+The first argument after `--` is the program. Each remaining argument goes to it
+literally, including empty strings and flags such as `--target`. Shell expansion
+by your local shell still applies. The command runs once, with no terminal or
+stdin. The CLI sends guest output to the matching local streams and exits with
+the guest status. If the Manager caps a stream, the CLI reports which one on
+stderr.
+
+CLI, Manager, and transport failures exit with status 125 and a
+`[mieweb exec] Request failed:` diagnostic. A guest that exits 125 gets a final
+`[mieweb exec] Guest exited with status 125.` line on stderr. If the connection
+breaks after submission, the command may already have run. Check its effect
+before issuing another request.
+
+Exec requires an updated Manager and an exec-capable
+`@mieweb/os-cloud-provider`. The CLI prefers the provider installed in the
+current project. For a pull request preview, install the provider tarball from
+the OS provider preview workflow's job summary in that project. For a local
+build, point `targets.mieweb.provider` at the provider's
+built entry point and configure `targets.mieweb.instanceUrl` for the test
+Manager. The built-in Cloudflare provider does not implement this command.
+
 ## Images (Cloudflare Containers)
 
 Build container images once, distribute them with **skopeo**

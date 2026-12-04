@@ -36,8 +36,8 @@ importers:
         specifier: workspace:*
         version: link:../deploy-wrangler
       '@mieweb/os-cloud-provider':
-        specifier: ~2026.10.4
-        version: 2026.10.4(bare-buffer@3.7.3)
+        specifier: ~2026.12.1
+        version: 2026.12.1(bare-buffer@3.7.3)
       import-meta-resolve:
         specifier: ^4.2.0
         version: 4.2.0
@@ -356,8 +356,8 @@ packages:
   '@mieweb/deploy-contract@0.3.1':
     resolution: {integrity: sha512-0H5je3UrZwHFMksJPeoGHe8OtS5UENjDne2/hZxI+3ZhLmdgoZK7fI3Pqtf/ub5xf+0Kjrp1PyswAIqDPr3LEg==}
 
-  '@mieweb/os-cloud-provider@2026.10.4':
-    resolution: {integrity: sha512-yO8pXDyqMLadSvrJuQdrnHm//YHjJVhqUAbfKRJ4/ifdTuiEXme4fubghsvmHbSZWa+gyAMU4JSqafBD1uFVrw==}
+  '@mieweb/os-cloud-provider@2026.12.1':
+    resolution: {integrity: sha512-XE8hk68G+wMepr5Mkqujs94i52Vs9Wj24VByZ4I97HeqYZaurtQM2c5j+z8Hd+lN8q8KuJsVq+deSqCybtew3g==}
     engines: {node: '>=22.18'}
 
   '@neon-rs/load@0.0.4':
@@ -1514,7 +1514,7 @@ snapshots:
 
   '@mieweb/deploy-contract@0.3.1': {}
 
-  '@mieweb/os-cloud-provider@2026.10.4(bare-buffer@3.7.3)':
+  '@mieweb/os-cloud-provider@2026.12.1(bare-buffer@3.7.3)':
     dependencies:
       '@mieweb/deploy-contract': 0.3.1
       ignore: 7.0.17
