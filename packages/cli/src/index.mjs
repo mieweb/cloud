@@ -22,6 +22,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
+import { runExec } from './exec.mjs';
 import { delegateToWrangler } from './cloudflare.mjs';
 import { runHostTarget } from './local.mjs';
 import { runInit } from './init.mjs';
@@ -45,9 +46,13 @@ async function main(argv) {
   // it reaches wrangler (which wouldn't understand it).
   let overrideTarget = null;
   /** @type {string[]} */
-  const args = [];
+  let args = [];
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
+    if (a === '--') {
+      args = args.concat(argv.slice(i));
+      break;
+    }
     if (a === '--target' || a === '-t') {
       overrideTarget = argv[i + 1] ?? null;
       i += 1;
@@ -76,6 +81,8 @@ async function main(argv) {
   if (args[0] === 'init') {
     return runInit(args.slice(1));
   }
+
+  if (args[0] === 'exec') return runExec(args.slice(1), overrideTarget);
 
   const config = loadConfig({ overrideTarget });
   process.stderr.write(`[mieweb] Target: ${formatEnvironment(config, args)}\n`);
@@ -158,6 +165,8 @@ function printHelp() {
       "  mieweb login                        Authenticate the active target's provider.",
       "  mieweb logout                       Clear the provider's stored session.",
       "  mieweb whoami                       Show the provider's auth status.",
+      '  mieweb exec --site <id> --container <id> -- <program> [arg ...]',
+      '                                      Run a one-shot command in a running guest.',
       '  mieweb dev                          Start a dev server for the active target.',
       "  mieweb deploy                       Deploy via the active target's provider.",
       '  mieweb tail                         Stream logs from the deployed worker.',
