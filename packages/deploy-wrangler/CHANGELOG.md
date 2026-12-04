@@ -1,5 +1,12 @@
 # @mieweb/deploy-wrangler
 
+## 0.6.0
+
+### Patch Changes
+
+- Updated dependencies [6648d9e]
+  - @mieweb/deploy-contract@0.6.0
+
 ## 0.5.1
 
 ### Patch Changes

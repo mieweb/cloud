@@ -1,6 +1,6 @@
 {
   "name": "mieweb",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "The mieweb command line: log in, develop, and deploy with one package.",
   "type": "module",
   "license": "MIT",
