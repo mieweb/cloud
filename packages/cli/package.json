@@ -1,6 +1,6 @@
 {
   "name": "@mieweb/cli",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "The mieweb CLI for os.mieweb.org, local development, and Cloudflare Workers.",
   "type": "module",
   "license": "MIT",
