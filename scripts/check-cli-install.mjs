@@ -103,6 +103,8 @@ try {
   assertNoWrangler(local);
   const help = await run('npx', ['--no-install', 'mieweb', '--help'], local);
   assert.match(help.stdout, /Usage:/);
+  assert.match(help.stdout, /mieweb containers list/);
+  assert.match(help.stdout, /mieweb exec --site/);
   assert.doesNotMatch(help.stderr, /\[mieweb\] Target:/);
   const empty = join(temp, 'empty');
   mkdirSync(empty);

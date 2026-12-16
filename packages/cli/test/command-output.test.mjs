@@ -27,22 +27,29 @@ function project(t) {
 
 async function fakeManager(t, resources) {
   const requests = [];
-  const server = createServer((req, res) => {
+  const execBodies = [];
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const resource = url.pathname.replace(/^\/team\/api\/v1\//, '');
     requests.push(resource);
     const data = resources[resource];
+    const method = resource.endsWith('/exec') ? 'POST' : 'GET';
     let status = 200;
     if (req.headers.authorization === 'Bearer forbidden-token') status = 403;
     else if (req.headers.authorization !== `Bearer ${managerToken}`) status = 401;
-    else if (req.method !== 'GET' || data === undefined) status = 404;
+    else if (req.method !== method || data === undefined) status = 404;
     else if (resource.endsWith('/containers') && url.searchParams.get('user[0]') !== '*') status = 400;
+    else if (method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      execBodies.push(body);
+    }
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(status === 200 ? { data } : { error: { message: 'Manager request failed' } }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  return { manager: `http://127.0.0.1:${server.address().port}/team`, requests };
+  return { manager: `http://127.0.0.1:${server.address().port}/team`, requests, execBodies };
 }
 
 test('whoami names the Manager used for the saved login and keeps the account on stdout', async (t) => {
@@ -83,6 +90,29 @@ test('containers list reads every site on the selected Manager using its saved l
   assert.match(table.stdout, /shared-web/);
   assert.match(table.stdout, /\bdb\b/);
   assert.doesNotMatch(table.stdout + table.stderr, /offline-web|pending-db|private-env-marker|inventory-token/);
+});
+
+test('exec accepts the site and container IDs from containers list using the bundled provider', async (t) => {
+  const options = project(t);
+  const { manager, requests, execBodies } = await fakeManager(t, {
+    sites: [{ id: 2 }],
+    'sites/2/containers': [{ id: 41, hostname: 'web', status: 'running' }],
+    'sites/2/containers/41/exec': {
+      stdout: Buffer.from('v22.18.0\n').toString('base64'), stderr: '',
+      exitCode: 0, stdoutTruncated: false, stderrTruncated: false,
+    },
+  });
+  options.env.MIEWEB_OS_URL = manager;
+  options.env.MIEWEB_OS_TOKEN = managerToken;
+  const list = await exec(process.execPath, [cli, 'containers', 'list', '--json'], options);
+  const [{ siteId, id }] = JSON.parse(list.stdout);
+  const result = await exec(process.execPath, [
+    cli, 'exec', '--site', String(siteId), '--container', String(id), '--', 'node', '--version',
+  ], options);
+  assert.deepEqual(requests, ['sites', 'sites/2/containers', 'sites/2/containers/41/exec']);
+  assert.deepEqual(execBodies.map(body => JSON.parse(body)), [{ argv: ['node', '--version'] }]);
+  assert.equal(result.stdout, 'v22.18.0\n');
+  assert.equal(result.stderr, '');
 });
 
 test('containers list restricts inventory to the configured site or its environment override', async (t) => {
