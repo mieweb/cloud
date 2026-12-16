@@ -28,7 +28,9 @@ async function getList(manager, token, path) {
     redirect: 'manual',
     signal: AbortSignal.timeout(30_000),
   });
-  if (response.status === 401) throw new Error(`Manager rejected the credentials. ${loginHint}`);
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(`Manager denied access (HTTP ${response.status}). ${loginHint}`);
+  }
   if (!response.ok) throw new Error(`Manager request for ${path} failed (HTTP ${response.status}).`);
   const body = await response.json().catch(() => null);
   if (!Array.isArray(body?.data)) throw new Error(`Expected a list from the Manager at ${path}.`);

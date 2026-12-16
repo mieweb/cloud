@@ -33,7 +33,8 @@ async function fakeManager(t, resources) {
     requests.push(resource);
     const data = resources[resource];
     let status = 200;
-    if (req.headers.authorization !== `Bearer ${managerToken}`) status = 401;
+    if (req.headers.authorization === 'Bearer forbidden-token') status = 403;
+    else if (req.headers.authorization !== `Bearer ${managerToken}`) status = 401;
     else if (req.method !== 'GET' || data === undefined) status = 404;
     else if (resource.endsWith('/containers') && url.searchParams.get('user[0]') !== '*') status = 400;
     res.writeHead(status, { 'content-type': 'application/json' });
@@ -118,17 +119,18 @@ test('containers list fails on Manager errors without printing a partial invento
     return err.code === 1;
   });
   assert.deepEqual(requests, []);
-  for (const token of ['expired-token', managerToken]) {
+  for (const [token, status] of [['expired-token', 401], ['forbidden-token', 403], [managerToken, 404]]) {
     options.env.MIEWEB_OS_TOKEN = token;
     await assert.rejects(exec(process.execPath, [cli, 'containers', 'list', '--json'], options), (err) => {
       assert.equal(err.code, 1);
       assert.equal(err.stdout, '');
-      assert.doesNotMatch(err.stderr, /expired-token|inventory-token/);
-      assert.ok(err.stderr.trim().split('\n').length > 1);
+      assert.doesNotMatch(err.stderr, /expired-token|forbidden-token|inventory-token/);
+      assert.ok(err.stderr.includes(`HTTP ${status}`));
+      if (status === 401 || status === 403) assert.match(err.stderr, /mieweb login/);
       return true;
     });
   }
-  assert.deepEqual(requests.sort(), ['sites', 'sites', 'sites/1/containers', 'sites/2/containers']);
+  assert.deepEqual(requests, ['sites', 'sites', 'sites', 'sites/1/containers', 'sites/2/containers']);
 });
 
 test('Cloudflare container subcommands and options are forwarded to Wrangler unchanged', async (t) => {
