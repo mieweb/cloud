@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { writeBytes } from './output.mjs';
 import { configuredSiteId, managerUrl } from './provider.mjs';
 
 const usage = 'Usage: mieweb containers list [--json]';
@@ -90,10 +91,7 @@ export async function runContainersCommand(args, config) {
   try {
     const rows = await listRunningContainers(config);
     const output = args.includes('--json') ? JSON.stringify(rows, null, 2) : formatTable(rows);
-    // The CLI exits explicitly. Wait for large inventories piped to stdout to drain.
-    await new Promise((resolve, reject) => {
-      process.stdout.write(output + '\n', (err) => err ? reject(err) : resolve());
-    });
+    await writeBytes(process.stdout, Buffer.from(output + '\n'));
     return 0;
   } catch (err) {
     console.error(`mieweb containers: ${err.message}`);

@@ -92,6 +92,22 @@ test('containers list reads every site on the selected Manager using its saved l
   assert.doesNotMatch(table.stdout + table.stderr, /offline-web|pending-db|private-env-marker|inventory-token/);
 });
 
+test('containers list reports a closed stdout pipe without an unhandled error', async (t) => {
+  const options = project(t);
+  const { manager } = await fakeManager(t, { sites: [] });
+  options.env.MIEWEB_OS_URL = manager;
+  options.env.MIEWEB_OS_TOKEN = managerToken;
+  const command = exec(process.execPath, [cli, 'containers', 'list'], options);
+  // Close the reader before the Manager replies, so even a small write hits EPIPE.
+  command.child.stdout.destroy();
+  await assert.rejects(command, (err) => {
+    assert.equal(err.code, 1);
+    assert.match(err.stderr, /^mieweb containers: .*EPIPE/m);
+    assert.doesNotMatch(err.stderr, /Unhandled 'error' event|node:events/);
+    return true;
+  });
+});
+
 test('exec accepts the site and container IDs from containers list using the bundled provider', async (t) => {
   const options = project(t);
   const { manager, requests, execBodies } = await fakeManager(t, {
