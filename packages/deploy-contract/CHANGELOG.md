@@ -1,5 +1,11 @@
 # @mieweb/deploy-contract
 
+## 0.6.0
+
+### Minor Changes
+
+- 6648d9e: Add `mieweb exec --site <id> --container <id> -- <program> [arg ...]` for running a one-shot command in an existing guest through a provider with the optional `exec` capability. Preserve argument boundaries, output bytes, and the guest process exit status.
+
 ## 0.5.1
 
 ## 0.5.0

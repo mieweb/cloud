@@ -201,6 +201,22 @@ export interface DeployHandle {
   stop(): void | Promise<void>;
 }
 
+/** Identifies one running guest and the executable and literal arguments to run in it. */
+export interface ContainerExecRequest {
+  readonly siteId: number;
+  readonly containerId: number;
+  readonly argv: readonly string[];
+}
+
+/** A completed command, including a nonzero guest exit. Both streams contain raw bytes. */
+export interface ContainerExecResult {
+  readonly stdout: Uint8Array;
+  readonly stderr: Uint8Array;
+  readonly exitCode: number;
+  readonly stdoutTruncated: boolean;
+  readonly stderrTruncated: boolean;
+}
+
 /**
  * The result of an authentication-status check ({@link DeployProvider.whoami}).
  *
@@ -273,6 +289,14 @@ export interface DeployProvider {
 
   /** Stream logs from the deployed worker. Absent ⇒ CLI reports unsupported. */
   tail?(context: DeployContext): Promise<void>;
+
+  /**
+   * Run a non-interactive command once in an existing guest. Preserve argv boundaries,
+   * bound execution time and output, and return the guest's exit status (0–255).
+   * Reject failures to obtain a guest result. A lost response can follow execution,
+   * so providers must not retry automatically.
+   */
+  exec?(context: DeployContext, request: ContainerExecRequest): Promise<ContainerExecResult>;
 
   /** Tear down what {@link deploy} created. Absent ⇒ CLI reports unsupported. */
   destroy?(context: DeployContext): Promise<void>;

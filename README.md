@@ -71,7 +71,12 @@ mieweb containers list
 mieweb deploy
 ```
 
-Commands that use a target print its name to standard error. For commands
+Run a one-off command in a running guest with
+`mieweb exec --site <id> --container <id> -- node --version`. This requires a
+Manager and OS provider with exec support. It preserves guest stdout, stderr,
+and exit status for scripts. [Guest exec details](packages/cli/README.md#run-a-command-in-a-manager-guest)
+
+Other commands that use a target print its name to standard error. For commands
 that contact an opensource-server Manager, the same line includes its URL.
 Deploy, tail, destroy and `containers list` also show the site ID when one is configured.
 Wrangler commands show the named environment selected with `--env` or
