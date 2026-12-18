@@ -44,16 +44,26 @@ the command lists running containers across all sites visible to your account.
 On the Cloudflare target, `mieweb --target cloudflare containers list`
 forwards to Wrangler and lists Cloudflare container applications.
 
-## Run a command in a Manager guest
+## Run a command in a container
 
-Sign in with `mieweb login`, or set `MIEWEB_OS_TOKEN` in CI. Run
-`mieweb containers list` to find the site ID and Manager container ID
-of a running guest you have permission to execute in.
-The guest can have just an HTTP route.
+### Manager
+
+Sign in with `mieweb login` or set `MIEWEB_OS_TOKEN` in CI.
+Select a guest you can manage by its hostname, HTTP proxy name, fully
+qualified proxy hostname, or Manager container ID. The CLI resolves it to a
+site and container, then submits the command once. A guest can have several
+proxy names or none. If a name matches several guests, pass a site or use
+the explicit Manager IDs from `mieweb containers list`.
+
+Managers with [authenticated guest exec](https://github.com/mieweb/opensource-server/pull/548)
+run the command as the guest account matching your Manager login. The request
+fails if Manager cannot switch to that account.
 
 ```sh
+mieweb exec billing-api -- node --version
+mieweb exec billing-api.example.org -- id
+mieweb exec --site 2 billing-api -- id
 mieweb exec --site 2 --container 41 -- node --version
-mieweb exec --site 2 --container 41 -- node -e 'process.exit(17)'
 ```
 
 The first argument after `--` is the program. Each remaining argument goes to it
@@ -75,7 +85,27 @@ current project. For a pull request preview, install the provider tarball from
 the OS provider preview workflow's job summary in that project. For a local
 build, point `targets.mieweb.provider` at the provider's
 built entry point and configure `targets.mieweb.instanceUrl` for the test
-Manager. The built-in Cloudflare provider does not implement this command.
+Manager. Named instance lookup uses the built-in providers.
+
+### Cloudflare
+
+Select a running instance by its name or Cloudflare instance ID.
+
+```sh
+mieweb --target cloudflare exec billing-api -- node --version
+```
+
+Use Wrangler 4.172.0 or newer and a Cloudflare login with write access to the
+container. The CLI searches for the exact instance name across applications
+in the selected account. If several instances match, it lists their IDs so
+you can choose one. Passing an instance ID skips discovery. Wrangler runs
+the command with `containers ssh` and returns its exit status. Arguments such as
+`1e2` or `0xff` require a POSIX `sh` in the image so the CLI can preserve their
+literal spelling through Wrangler's argument parser.
+
+Wrangler authenticates to Cloudflare and opens the instance's SSH session.
+To see which guest user and groups that session uses, run
+`mieweb --target cloudflare exec billing-api -- id`.
 
 ## Images (Cloudflare Containers)
 

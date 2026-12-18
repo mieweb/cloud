@@ -108,11 +108,15 @@ test('containers list reports a closed stdout pipe without an unhandled error', 
   });
 });
 
-test('exec accepts the site and container IDs from containers list using the bundled provider', async (t) => {
+test('exec accepts a proxy name or the IDs from containers list using the bundled provider', async (t) => {
   const options = project(t);
   const { manager, requests, execBodies } = await fakeManager(t, {
+    session: { user: 'demo', isAdmin: true },
     sites: [{ id: 2 }],
-    'sites/2/containers': [{ id: 41, hostname: 'web', status: 'running' }],
+    'sites/2/containers': [{
+      id: 41, hostname: 'web', owner: 'demo', status: 'running',
+      services: [{ type: 'http', httpService: { externalHostname: 'billing-api', domain: 'example.org' } }],
+    }],
     'sites/2/containers/41/exec': {
       stdout: Buffer.from('v22.18.0\n').toString('base64'), stderr: '',
       exitCode: 0, stdoutTruncated: false, stderrTruncated: false,
@@ -129,6 +133,11 @@ test('exec accepts the site and container IDs from containers list using the bun
   assert.deepEqual(execBodies.map(body => JSON.parse(body)), [{ argv: ['node', '--version'] }]);
   assert.equal(result.stdout, 'v22.18.0\n');
   assert.equal(result.stderr, '');
+  const argv = ['node', '--version', 'two words', '', '--target', 'local'];
+  const named = await exec(process.execPath, [cli, 'exec', 'billing-api.example.org', '--', ...argv], options);
+  assert.deepEqual(named, result);
+  assert.deepEqual(execBodies.map(body => JSON.parse(body)), [{ argv: ['node', '--version'] }, { argv }]);
+  assert.equal(requests.at(-1), 'sites/2/containers/41/exec');
 });
 
 test('containers list restricts inventory to the configured site or its environment override', async (t) => {

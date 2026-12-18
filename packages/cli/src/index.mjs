@@ -171,6 +171,8 @@ function printHelp() {
       "  mieweb logout                       Clear the provider's stored session.",
       "  mieweb whoami                       Show the provider's auth status.",
       '  mieweb containers list [--json]     List running containers on the connected Manager.',
+      '  mieweb exec <instance> -- <program> [arg ...]',
+      '                                      Run a command by instance name or ID on MIE Web or Cloudflare.',
       '  mieweb exec --site <id> --container <id> -- <program> [arg ...]',
       '                                      Run a one-shot command in a running guest.',
       '  mieweb dev                          Start a dev server for the active target.',
