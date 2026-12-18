@@ -1,5 +1,12 @@
 # mieweb
 
+## 0.8.0
+
+### Patch Changes
+
+- Updated dependencies [77d9885]
+  - @mieweb/cli@0.8.0
+
 ## 0.7.0
 
 ### Patch Changes

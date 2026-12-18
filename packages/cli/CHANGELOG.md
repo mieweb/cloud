@@ -1,5 +1,18 @@
 # @mieweb/cli
 
+## 0.8.0
+
+### Minor Changes
+
+- 77d9885: Run `mieweb exec <instance> -- <program> [arg ...]` by instance name or ID on Manager and Cloudflare. Manager also accepts HTTP proxy names and an optional site to disambiguate guests.
+
+### Patch Changes
+
+- Updated dependencies [77d9885]
+  - @mieweb/deploy-wrangler@0.8.0
+  - @mieweb/cloud-adapters@0.8.0
+  - @mieweb/deploy-contract@0.8.0
+
 ## 0.7.0
 
 ### Minor Changes
