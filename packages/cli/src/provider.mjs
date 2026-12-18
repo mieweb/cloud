@@ -58,6 +58,11 @@ export function usesOpensourceServer(config) {
   return config.target === 'mieweb' && providerSpecifier(config) === BUILTIN_PROVIDERS.mieweb;
 }
 
+/** @param {MiewebConfig} config */
+export function usesWrangler(config) {
+  return config.target === 'cloudflare' && providerSpecifier(config) === BUILTIN_PROVIDERS.cloudflare;
+}
+
 /**
  * Read occurrences of a named CLI option without interpreting other arguments.
  * A present but empty option returns '' so it never identifies a fallback
@@ -95,7 +100,7 @@ export function formatEnvironment(config, args, env = process.env) {
 
   if (config.target === 'cloudflare') {
     const localCommand = verb === 'registry' || (verb === 'images' && args[1] !== 'push');
-    const wranglerHandlesVerb = !providerVerb || (providerSpecifier(config) === BUILTIN_PROVIDERS.cloudflare && verb !== 'destroy');
+    const wranglerHandlesVerb = !providerVerb || (usesWrangler(config) && verb !== 'destroy');
     if (localCommand || !wranglerHandlesVerb) return target;
     const end = args.indexOf('--');
     const [selected, repeated] = optionValues(end < 0 ? args : args.slice(0, end), ['--env', '-e']);
@@ -312,7 +317,7 @@ async function persistTargetConfig(config, patch, logger) {
  * @param {MiewebConfig} config
  * @returns {string|undefined}
  */
-function resolveManifestPath(config) {
+export function resolveManifestPath(config) {
   const explicit = typeof config.raw?.wrangler === 'string';
   if (explicit) return config.wranglerPath || undefined;
   return config.wranglerPath && existsSync(config.wranglerPath) ? config.wranglerPath : undefined;

@@ -69,8 +69,9 @@ const NOT_FOUND =
  * failure rather than success (see {@link assertOk}).
  *
  * @param {string[]} args wrangler argv
- * @param {{ cwd: string, signal?: AbortSignal, capture?: boolean }} opts
- * @returns {Promise<{ code: number|null, signal: NodeJS.Signals|null, stderr: string }>}
+ * Set captureStdout for machine-readable output. The default inherits stdout.
+ * @param {{ cwd: string, signal?: AbortSignal, capture?: boolean, captureStdout?: boolean }} opts
+ * @returns {Promise<{ code: number|null, signal: NodeJS.Signals|null, stderr: string, stdout: string }>}
  */
 export function runWrangler(args, opts) {
   const real = process.env.MIEWEB_REAL_WRANGLER;
@@ -102,9 +103,16 @@ export function runWrangler(args, opts) {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(cmd, finalArgs, {
       cwd: opts.cwd,
-      stdio: capture ? ['inherit', 'inherit', 'pipe'] : 'inherit',
+      // A user's WRANGLER_LOG=error suppresses even --version. Machine
+      // reads need Wrangler's normal JSON/version output on the child only.
+      env: opts.captureStdout ? { ...process.env, WRANGLER_LOG: 'log' } : process.env,
+      stdio: ['inherit', opts.captureStdout ? 'pipe' : 'inherit', capture ? 'pipe' : 'inherit'],
       signal: opts.signal,
     });
+    let stdout = '';
+    if (opts.captureStdout && child.stdout) {
+      child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    }
     let stderr = '';
     if (capture && child.stderr) {
       child.stderr.on('data', (chunk) => {
@@ -127,7 +135,7 @@ export function runWrangler(args, opts) {
     // Resolve on `close`, not `exit`: `close` fires only after the child's
     // stdio streams have fully flushed, so a captured stderr buffer is complete
     // (an auth message can otherwise arrive after `exit` and be missed).
-    child.on('close', (code, signal) => resolvePromise({ code, signal, stderr }));
+    child.on('close', (code, signal) => resolvePromise({ code, signal, stderr, stdout }));
   });
 }
 

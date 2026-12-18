@@ -105,6 +105,7 @@ try {
   assert.match(help.stdout, /Usage:/);
   assert.match(help.stdout, /mieweb containers list/);
   assert.match(help.stdout, /mieweb exec --site/);
+  assert.match(help.stdout, /mieweb exec <instance>/);
   assert.doesNotMatch(help.stderr, /\[mieweb\] Target:/);
   const empty = join(temp, 'empty');
   mkdirSync(empty);

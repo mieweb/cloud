@@ -2,9 +2,14 @@
 import { parseArgs } from 'node:util';
 import { loadConfig } from './config.mjs';
 import { writeBytes } from './output.mjs';
-import { buildContext, resolveProvider, usesOpensourceServer } from './provider.mjs';
+import { buildContext, resolveProvider, usesOpensourceServer, usesWrangler } from './provider.mjs';
+import { resolveManagerInstance } from './containers.mjs';
+import { runCloudflareExec } from './cloudflare-exec.mjs';
 
-const usage = 'Usage: mieweb exec --site <site-id> --container <manager-container-id> -- <program> [arg ...]';
+const usage = [
+  'Usage: mieweb exec [--site <site-id>] <instance> -- <program> [arg ...]',
+  '       mieweb exec --site <site-id> --container <manager-container-id> -- <program> [arg ...]',
+].join('\n');
 const cliFailure = 125;
 
 /** @param {string[] | undefined} values @param {string} option */
@@ -17,22 +22,26 @@ function requiredId(values, option) {
   return id;
 }
 
-/** @param {string[]} args @returns {import('@mieweb/deploy-contract').ContainerExecRequest} */
+/** @param {string[]} args */
 function parseRequest(args) {
   const end = args.indexOf('--');
   if (end < 0 || !args[end + 1]) throw new Error(usage);
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     args: args.slice(0, end),
+    allowPositionals: true,
     options: {
       site: { type: 'string', multiple: true },
       container: { type: 'string', multiple: true },
     },
   });
-  return {
-    siteId: requiredId(values.site, 'site'),
-    containerId: requiredId(values.container, 'container'),
-    argv: args.slice(end + 1),
-  };
+  const argv = args.slice(end + 1);
+  if (values.container !== undefined) {
+    if (positionals.length) throw new Error(usage);
+    const ids = { siteId: requiredId(values.site, 'site'), containerId: requiredId(values.container, 'container') };
+    return { ids, argv };
+  }
+  if (positionals.length !== 1 || !positionals[0].trim()) throw new Error(usage);
+  return { instance: positionals[0], siteId: values.site && requiredId(values.site, 'site'), argv };
 }
 
 /** @param {string[]} args @param {string | null} overrideTarget */
@@ -45,6 +54,10 @@ export async function runExec(args, overrideTarget) {
   try {
     const request = parseRequest(args);
     const config = loadConfig({ overrideTarget });
+    if (request.instance !== undefined && usesWrangler(config)) {
+      if (request.siteId !== undefined) throw new Error('--site applies only to Manager containers.');
+      return await runCloudflareExec(config, request.instance, request.argv);
+    }
     const provider = await resolveProvider(config);
     if (!provider?.exec) {
       const hint = usesOpensourceServer(config)
@@ -52,10 +65,14 @@ export async function runExec(args, overrideTarget) {
         : '';
       throw new Error(`The provider for target "${config.target}" does not implement exec.${hint}`);
     }
+    if (!request.ids && !usesOpensourceServer(config)) {
+      throw new Error(`The provider for target "${config.target}" does not support instance-name lookup.`);
+    }
+    const ids = request.ids ?? await resolveManagerInstance(config, request.instance, request.siteId);
     // The executable and guest args belong exclusively to request.argv.
     const { context, dispose } = buildContext(config, []);
     try {
-      const result = await provider.exec(context, request);
+      const result = await provider.exec(context, { ...ids, argv: request.argv });
       if (!(result?.stdout instanceof Uint8Array) || !(result.stderr instanceof Uint8Array) ||
           !Number.isInteger(result.exitCode) || result.exitCode < 0 || result.exitCode > 255 ||
           typeof result.stdoutTruncated !== 'boolean' || typeof result.stderrTruncated !== 'boolean') {

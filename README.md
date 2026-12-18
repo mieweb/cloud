@@ -71,10 +71,10 @@ mieweb containers list
 mieweb deploy
 ```
 
-Run a one-off command in a running guest with
-`mieweb exec --site <id> --container <id> -- node --version`. This requires a
-Manager and OS provider with exec support. It preserves guest stdout, stderr,
-and exit status for scripts. [Guest exec details](packages/cli/README.md#run-a-command-in-a-manager-guest)
+Run `mieweb exec billing-api -- node --version` to execute a command by
+container or HTTP proxy name on Manager. For a Cloudflare instance named
+`billing-api`, use `mieweb --target cloudflare exec billing-api -- node --version`.
+[Instance selection and exec examples](packages/cli/README.md#run-a-command-in-a-container)
 
 Other commands that use a target print its name to standard error. For commands
 that contact an opensource-server Manager, the same line includes its URL.

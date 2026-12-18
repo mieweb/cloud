@@ -23,7 +23,7 @@ async function managerToken(manager, env) {
   throw new Error(`No credentials for ${manager}. ${loginHint}`);
 }
 
-async function getList(manager, token, path) {
+async function getData(manager, token, path) {
   const response = await fetch(`${manager}/api/v1/${path}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     redirect: 'manual',
@@ -34,36 +34,94 @@ async function getList(manager, token, path) {
   }
   if (!response.ok) throw new Error(`Manager request for ${path} failed (HTTP ${response.status}).`);
   const body = await response.json().catch(() => null);
-  if (!Array.isArray(body?.data)) throw new Error(`Expected a list from the Manager at ${path}.`);
-  return body.data;
+  return body?.data;
 }
 
-async function listRunningContainers(config) {
+async function getList(manager, token, path) {
+  const data = await getData(manager, token, path);
+  if (!Array.isArray(data)) throw new Error(`Expected a list from the Manager at ${path}.`);
+  return data;
+}
+
+/** Iterate all sites before using a match so an unreadable site cannot hide ambiguity. */
+async function* inventory(config, { siteId, forExec = false } = {}) {
   const manager = managerUrl(config, process.env);
   if (!manager) throw new Error('Invalid Manager URL. Use HTTPS or a loopback HTTP address.');
-  const selected = configuredSiteId(config, process.env);
-  if (selected === null) throw new Error('The selected Manager site ID must be a positive integer.');
+  const selected = siteId ?? configuredSiteId(config, process.env);
+  if (selected !== undefined && (!Number.isSafeInteger(selected) || selected <= 0)) {
+    throw new Error('The selected Manager site ID must be a positive integer.');
+  }
   const token = await managerToken(manager, process.env);
+  let scope = '?user[0]=*';
+  let owner;
+  if (forExec) {
+    const session = await getData(manager, token, 'session');
+    if (!session?.user || typeof session.user !== 'string' || typeof session.isAdmin !== 'boolean') {
+      throw new Error('Expected an authenticated Manager session.');
+    }
+    if (!session.isAdmin) {
+      // The default list is owner-only. Collaborators have view access but cannot exec.
+      scope = '';
+      owner = session.user;
+    }
+  }
   const sites = selected === undefined ? await getList(manager, token, 'sites') : [{ id: selected }];
-  const running = [];
   for (const site of sites) {
     const siteId = site?.id;
     if (!Number.isSafeInteger(siteId) || siteId <= 0) throw new Error('Manager returned an invalid site ID.');
-    // The Manager defaults to caller-owned containers. The wildcard includes
-    // shared containers and keeps the authenticated account's visibility rules.
-    const containers = await getList(manager, token, `sites/${siteId}/containers?user[0]=*`);
+    const containers = await getList(manager, token, `sites/${siteId}/containers${scope}`);
     for (const container of containers) {
-      if (typeof container?.status !== 'string') throw new Error(`Missing container status from site ${siteId}.`);
-      if (container.status !== 'running') continue;
-      // Container records can contain deployment secrets. Project only the inventory columns.
-      const { id, hostname, nodeName, status } = container;
-      if (!Number.isSafeInteger(id) || typeof hostname !== 'string' || (nodeName != null && typeof nodeName !== 'string')) {
-        throw new Error(`Invalid running container record from site ${siteId}.`);
+      if (owner !== undefined && typeof container?.owner !== 'string') {
+        throw new Error(`Missing container owner from Manager site ${siteId}.`);
       }
-      running.push({ siteId, id, hostname, nodeName: nodeName ?? null, status });
+      if (owner === undefined || container.owner === owner) yield { siteId, container };
     }
   }
+}
+
+async function listRunningContainers(config) {
+  const running = [];
+  for await (const { siteId, container } of inventory(config)) {
+    if (typeof container?.status !== 'string') throw new Error(`Missing container status from site ${siteId}.`);
+    if (container.status !== 'running') continue;
+    // Container records can contain deployment secrets. Project only the inventory columns.
+    const { id, hostname, nodeName, status } = container;
+    if (!Number.isSafeInteger(id) || typeof hostname !== 'string' || (nodeName != null && typeof nodeName !== 'string')) {
+      throw new Error(`Invalid running container record from site ${siteId}.`);
+    }
+    running.push({ siteId, id, hostname, nodeName: nodeName ?? null, status });
+  }
   return running.sort((a, b) => a.siteId - b.siteId || a.id - b.id);
+}
+
+/** @param {import('./config.mjs').MiewebConfig} config @param {string} selector @param {number} [siteId] */
+export async function resolveManagerInstance(config, selector, siteId) {
+  const name = selector.toLowerCase().replace(/\.$/, '');
+  const matches = new Map();
+  for await (const { siteId: site, container } of inventory(config, { siteId, forExec: true })) {
+    const { id, hostname, services } = container;
+    if (!Number.isSafeInteger(id) || id < 1 || typeof hostname !== 'string' || !Array.isArray(services)) {
+      throw new Error(`Invalid container record from Manager site ${site}.`);
+    }
+    const proxyMatches = services.some((service) => {
+      if (typeof service?.type !== 'string') throw new Error(`Invalid service on Manager container ${id}.`);
+      if (service.type !== 'http' || service.httpService === null) return false;
+      const { externalHostname, domain } = service.httpService ?? {};
+      if (typeof externalHostname !== 'string' || !externalHostname || (domain != null && typeof domain !== 'string')) {
+        throw new Error(`Invalid HTTP service on Manager container ${id}.`);
+      }
+      return externalHostname.toLowerCase() === name || (domain && `${externalHostname}.${domain}`.toLowerCase() === name);
+    });
+    if (String(id) === selector || hostname.toLowerCase() === name || proxyMatches) {
+      matches.set(`${site}/${id}`, { siteId: site, containerId: id });
+    }
+  }
+  if (!matches.size) throw new Error(`No manageable container matches ${JSON.stringify(selector)}.`);
+  if (matches.size > 1) {
+    const choices = [...matches.values()].map(({ siteId, containerId }) => `--site ${siteId} --container ${containerId}`);
+    throw new Error(`Ambiguous Manager instance ${JSON.stringify(selector)}. Choose one with ${choices.join(' or ')}.`);
+  }
+  return matches.values().next().value;
 }
 
 function formatTable(rows) {

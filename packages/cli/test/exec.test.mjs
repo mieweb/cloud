@@ -94,6 +94,8 @@ test('validates ambiguous selectors, requires the delimiter and executable, and 
     ['--site', '2', '--', 'guest'], ['--site', '2', '--container', '0', '--', 'guest'],
     ['--site', '2', '--site', '3', '--container', '41', '--', 'guest'], select,
     ['--site', '2', '--container', '41', 'guest'],
+    ['web', 'other', '--', 'guest'], ['web', '--container', '41', '--', 'guest'],
+    ['--site', 'zero', 'web', '--', 'guest'], ['', '--', 'guest'], ['web', '--'],
   ]) {
     await assert.rejects(run(...args), err => {
       assert.equal(err.code, 125);
@@ -103,10 +105,21 @@ test('validates ambiguous selectors, requires the delimiter and executable, and 
   }
   const help = await run('--help');
   assert.match(help.stdout.toString(), /Usage: mieweb exec/);
+  assert.match(help.stdout.toString(), /<instance>/);
   assert.equal(help.stderr.length, 0);
   await assert.rejects(run('--target', 'local', ...select, 'guest'), err => {
     assert.equal(err.code, 125);
     assert.match(err.stderr.toString(), /target "local" does not implement exec/);
+    return true;
+  });
+  await assert.rejects(run('web', '--', 'guest'), err => {
+    assert.equal(err.code, 125);
+    assert.match(err.stderr.toString(), /does not support instance-name lookup/);
+    return true;
+  });
+  await assert.rejects(run('--target', 'cloudflare', '--site', '1', 'web', '--', 'guest'), err => {
+    assert.equal(err.code, 125);
+    assert.match(err.stderr.toString(), /--site applies only to Manager containers/);
     return true;
   });
 });
