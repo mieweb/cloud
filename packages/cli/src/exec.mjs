@@ -1,6 +1,7 @@
 // @ts-check
 import { parseArgs } from 'node:util';
 import { loadConfig } from './config.mjs';
+import { writeBytes } from './output.mjs';
 import { buildContext, resolveProvider, usesOpensourceServer } from './provider.mjs';
 
 const usage = 'Usage: mieweb exec --site <site-id> --container <manager-container-id> -- <program> [arg ...]';
@@ -32,20 +33,6 @@ function parseRequest(args) {
     containerId: requiredId(values.container, 'container'),
     argv: args.slice(end + 1),
   };
-}
-
-/** @param {NodeJS.WriteStream} stream @param {Uint8Array} bytes */
-async function writeBytes(stream, bytes) {
-  if (!bytes.length) return;
-  // The CLI exits explicitly. Wait for redirected streams to drain before returning.
-  await new Promise((resolve, reject) => {
-    stream.once('error', reject);
-    stream.write(bytes, error => {
-      if (error) return reject(error);
-      stream.removeListener('error', reject);
-      resolve(undefined);
-    });
-  });
 }
 
 /** @param {string[]} args @param {string | null} overrideTarget */

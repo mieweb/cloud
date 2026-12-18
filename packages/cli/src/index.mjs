@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { runExec } from './exec.mjs';
 import { delegateToWrangler } from './cloudflare.mjs';
+import { runContainersCommand } from './containers.mjs';
 import { runHostTarget } from './local.mjs';
 import { runInit } from './init.mjs';
 import { runImagesCommand, runRegistryCommand } from './images.mjs';
@@ -86,6 +87,10 @@ async function main(argv) {
 
   const config = loadConfig({ overrideTarget });
   process.stderr.write(`[mieweb] Target: ${formatEnvironment(config, args)}\n`);
+
+  if (args[0] === 'containers' && usesOpensourceServer(config)) {
+    return runContainersCommand(args.slice(1), config);
+  }
 
   // Container image plumbing (build once, skopeo copy — container-plan.md M2).
   // `images push` on the cloudflare target delegates to wrangler's managed
@@ -165,6 +170,7 @@ function printHelp() {
       "  mieweb login                        Authenticate the active target's provider.",
       "  mieweb logout                       Clear the provider's stored session.",
       "  mieweb whoami                       Show the provider's auth status.",
+      '  mieweb containers list [--json]     List running containers on the connected Manager.',
       '  mieweb exec --site <id> --container <id> -- <program> [arg ...]',
       '                                      Run a one-shot command in a running guest.',
       '  mieweb dev                          Start a dev server for the active target.',
