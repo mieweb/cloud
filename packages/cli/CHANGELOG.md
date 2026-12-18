@@ -1,5 +1,19 @@
 # @mieweb/cli
 
+## 0.7.0
+
+### Minor Changes
+
+- 2439420: Add `mieweb containers list` to show running containers on the connected opensource-server Manager, with `--json` for scripts.
+
+  Update the bundled OS provider to support `mieweb exec` with the site and container IDs from the list.
+
+### Patch Changes
+
+- @mieweb/cloud-adapters@0.7.0
+- @mieweb/deploy-contract@0.7.0
+- @mieweb/deploy-wrangler@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes
