@@ -68,6 +68,25 @@ test('watch fields unique to one range variant and parameters behind optional ha
   assert.doesNotMatch(report, /ExportedHandler.fetch/);
 });
 
+test('distinguish nullable handler properties from nullable return types and preserve overloads', (t) => {
+  const latest = candidate(t, reference
+    .replace('scheduled?: ExportedHandlerScheduledHandler<Env, Props>;',
+      'scheduled?: ExportedHandlerScheduledHandler<Env, Props> | null;')
+    .replace('interface ExportedHandler<', `
+      interface ExportedHandlerExtras {
+        (value: string): null;
+        (value: number): void;
+      }
+      interface ExportedHandler<`)
+    .replace('queue?: ExportedHandlerQueueHandler<Env, QueueHandlerMessage, Props>;',
+      'queue: ExportedHandlerExtras | undefined;'));
+  const report = compareContracts(pinned, latest);
+  assert.match(report, /- ExportedHandler\.scheduled: optional .*controller: ScheduledController.*\} \| undefined$/m);
+  assert.match(report, /\+ ExportedHandler\.scheduled: optional .*controller: ScheduledController.*\} \| null \| undefined$/m);
+  assert.match(report, /\+ ExportedHandler\.queue \(overload 1\): \{ \(value: string\): null \} \| undefined/);
+  assert.match(report, /\+ ExportedHandler\.queue \(overload 2\): \{ \(value: number\): void \} \| undefined/);
+});
+
 test('missing entry point is reported for a candidate and fatal for the baseline', (t) => {
   const missing = candidate(t);
   const message = /Missing @cloudflare\/workers-types\/index\.d\.ts/;

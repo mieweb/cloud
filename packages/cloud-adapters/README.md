@@ -88,7 +88,8 @@ stays green without Docker or native builds.
 
 To run the live bucket tests against a separate disposable MinIO instance,
 set `MIEWEB_S3_ENDPOINT`, `MIEWEB_TEST_S3_ACCESS_KEY_ID` and
-`MIEWEB_TEST_S3_SECRET_ACCESS_KEY`. The tests create a bucket with a random name.
+`MIEWEB_TEST_S3_SECRET_ACCESS_KEY`. The tests need permission to create, list,
+empty and delete a temporary bucket with a random name. Cleanup runs even if a check fails.
 
 **Status: 0.x — the API may change between minor versions.**
 

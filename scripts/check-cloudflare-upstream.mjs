@@ -45,11 +45,17 @@ function signatures({ checker, source, drivers }) {
       // Optional handlers include undefined, and their alias can hide a changed signature.
       const calls = checker.getNonNullableType(info).getCallSignatures();
       if (calls.length) {
+        // Keep null and undefined outside the call signature so they cannot be
+        // mistaken for return types. Sort them independently of declaration order.
+        const alternatives = info.isUnion() ? info.types
+          .filter((part) => part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined))
+          .map((part) => checker.typeToString(part)).sort().join(' | ') : '';
         // Only list the affected overloads. A full KV method may span several screens.
         calls.forEach((call, index) => {
           const signature = checker.signatureToString(call, source, ts.TypeFormatFlags.NoTruncation);
           const suffix = calls.length > 1 ? ' (overload ' + (index + 1) + ')' : '';
-          result.set(key + suffix, modifiers + signature);
+          const property = alternatives ? '{ ' + signature + ' } | ' + alternatives : signature;
+          result.set(key + suffix, modifiers + property);
         });
       } else {
         result.set(key, modifiers + checker.typeToString(info, source, ts.TypeFormatFlags.NoTruncation));

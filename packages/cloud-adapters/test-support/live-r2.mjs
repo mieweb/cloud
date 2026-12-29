@@ -10,13 +10,46 @@ export const composeMinio = {
 
 // The optional local test can skip before calling this. The Docker harness always runs it.
 export async function checkLiveR2(config) {
-  const bucket = `mwc-test-${randomUUID().slice(0, 8)}`;
-  const r2 = await createS3Bucket({
-    ...config,
-    bucket,
-    forcePathStyle: true,
+  const sdk = await import('@aws-sdk/client-s3');
+  const Bucket = `mwc-test-${randomUUID()}`;
+  const { endpoint, accessKeyId, secretAccessKey } = config;
+  const client = new sdk.S3Client({
+    endpoint, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId, secretAccessKey },
   });
+  let created = false;
+  let passed = false;
+  try {
+    // Never clean up a bucket after a failed create or a name collision.
+    await client.send(new sdk.CreateBucketCommand({ Bucket }));
+    created = true;
+    const r2 = await createS3Bucket({ ...config, bucket: Bucket, forcePathStyle: true, createIfMissing: false });
+    await checkBucket(r2);
+    passed = true;
+  } finally {
+    try {
+      if (created) await removeTestBucket(client, sdk, Bucket);
+    } catch (error) {
+      if (passed) throw error;
+      console.warn(`Cleanup of ${Bucket} also failed`, error);
+    } finally {
+      client.destroy();
+    }
+  }
+}
 
+// Use the SDK independently of the adapter under test. A failed assertion can leave
+// any of the three test objects behind, including a PUT that should have failed.
+async function removeTestBucket(client, sdk, Bucket) {
+  const { Contents = [] } = await client.send(new sdk.ListObjectsV2Command({ Bucket }));
+  if (Contents.length) {
+    const Objects = Contents.map(({ Key }) => ({ Key }));
+    const { Errors } = await client.send(new sdk.DeleteObjectsCommand({ Bucket, Delete: { Objects } }));
+    if (Errors?.length) throw new AggregateError(Errors, `Failed to empty test bucket ${Bucket}`);
+  }
+  await client.send(new sdk.DeleteBucketCommand({ Bucket }));
+}
+
+async function checkBucket(r2) {
   await r2.put('greeting.txt', 'hello world', {
     httpMetadata: { contentType: 'text/plain' },
     customMetadata: { owner: 'alice' },

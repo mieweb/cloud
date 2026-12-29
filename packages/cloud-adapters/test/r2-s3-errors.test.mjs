@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { S3Client } from '@aws-sdk/client-s3';
 
+import { checkLiveR2, composeMinio } from '../test-support/live-r2.mjs';
 import { s3 } from '../test-support/s3.mjs';
 
 test('HEAD retries without checksum mode only on permission errors', async (t) => {
@@ -87,4 +88,30 @@ test('delete sends XML-incompatible keys individually and batches the rest', asy
   assert.ok(batches[0].url.searchParams.has('delete'));
   assert.deepEqual(Array.from(batches[0].body.matchAll(/<Key>(.*?)<\/Key>/g), (m) => m[1]),
     ['a&amp;b', 'ok-🌩']);
+});
+
+test('live cleanup uses the created bucket and preserves the original failure if cleanup also fails', async (t) => {
+  const failure = new Error('failed after writing an object');
+  const cleanup = new Error('cannot delete bucket');
+  const warnings = t.mock.method(console, 'warn', () => {});
+  let bucket;
+  const commands = [];
+  t.mock.method(S3Client.prototype, 'send', async (command) => {
+    const name = command.constructor.name;
+    commands.push(name);
+    if (name === 'CreateBucketCommand') bucket = command.input.Bucket;
+    assert.equal(command.input.Bucket, bucket);
+    if (name === 'PutObjectCommand') throw failure;
+    if (name === 'ListObjectsV2Command') return { Contents: [{ Key: 'greeting.txt' }] };
+    if (name === 'DeleteObjectsCommand') {
+      assert.deepEqual(command.input.Delete.Objects, [{ Key: 'greeting.txt' }]);
+    }
+    if (name === 'DeleteBucketCommand') throw cleanup;
+    return {};
+  });
+  await assert.rejects(checkLiveR2(composeMinio), (error) => error === failure);
+  assert.deepEqual(commands, [
+    'CreateBucketCommand', 'PutObjectCommand', 'ListObjectsV2Command', 'DeleteObjectsCommand', 'DeleteBucketCommand',
+  ]);
+  assert.equal(warnings.mock.calls[0].arguments[1], cleanup);
 });
