@@ -76,6 +76,9 @@ container or HTTP proxy name on Manager. For a Cloudflare instance named
 `billing-api`, use `mieweb --target cloudflare exec billing-api -- node --version`.
 [Instance selection and exec examples](packages/cli/README.md#run-a-command-in-a-container)
 
+An app behind a reverse proxy can still ask you to sign in after a successful
+`mieweb login`. See [Access to protected HTTP services](packages/cli/README.md#access-to-protected-http-services).
+
 Other commands that use a target print its name to standard error. For commands
 that contact an opensource-server Manager, the same line includes its URL.
 Deploy, tail, destroy and `containers list` also show the site ID when one is configured.
