@@ -1,12 +1,9 @@
 /**
  * R2 → S3-compatible object storage adapter (os.mieweb.org target).
  *
- * Targets one bucket on any S3 API (MinIO, SeaweedFS, AWS S3). Implements the
- * audited R2 subset — `put(key, value, opts)`, `get(key, { range })`,
- * `head(key)`, `delete(key)`, `list({ prefix })` — and reconstructs the same
- * R2Object/R2ObjectBody shape the worker (and the local `fs` adapter) expect,
- * including `httpMetadata.contentType`, `customMetadata`, and the body
- * accessors (`arrayBuffer/text/json/blob/body`).
+ * Targets one bucket on an S3 API (MinIO, SeaweedFS, AWS S3). Supports
+ * conditional put, ranged get, head, single/bulk delete and paginated list.
+ * Exposes R2-style metadata and body accessors to the worker.
  *
  * Construction is async (ensures the bucket exists); `settleEnv` awaits it.
  *
@@ -25,6 +22,7 @@ export async function createS3Bucket(cfg) {
     HeadObjectCommand,
     PutObjectCommand,
     DeleteObjectCommand,
+    DeleteObjectsCommand,
     ListObjectsV2Command,
     CreateBucketCommand,
     HeadBucketCommand,
@@ -59,26 +57,38 @@ export async function createS3Bucket(cfg) {
 
   /**
    * @param {string} key
-   * @param {Buffer} buf
-   * @param {{ contentType?: string, customMetadata?: Record<string, string>, etag?: string, uploaded?: Date }} info
-   * @param {boolean} withBody
+   * @param {number} size
+   * @param {{ ContentType?: string, CacheControl?: string, Metadata?: Record<string, string>, ETag?: string, LastModified?: Date, ChecksumSHA256?: string }} info
+   * @param {Buffer} [buf] Only get() needs a body. Keep head and list independent of object size.
    */
-  function toObject(key, buf, info, withBody) {
-    const etag = info.etag ?? `"${buf.length.toString(16)}"`;
+  function toObject(key, size, info, buf) {
+    const etag = info.ETag ?? `"${size.toString(16)}"`;
+    const httpMetadata = {};
+    if (info.ContentType) httpMetadata.contentType = info.ContentType;
+    if (info.CacheControl) httpMetadata.cacheControl = info.CacheControl;
+    // Multipart checksums carry a "-partCount" suffix and do not hash the whole object.
+    const digest = info.ChecksumSHA256 && !info.ChecksumSHA256.includes('-')
+      ? Buffer.from(info.ChecksumSHA256, 'base64')
+      : undefined;
     const base = {
       key,
-      size: buf.length,
+      size,
       etag,
       httpEtag: etag,
-      uploaded: info.uploaded ?? new Date(),
-      httpMetadata: info.contentType ? { contentType: info.contentType } : {},
-      customMetadata: info.customMetadata ?? {},
+      uploaded: info.LastModified ?? new Date(),
+      httpMetadata,
+      customMetadata: info.Metadata ?? {},
+      checksums: {
+        ...(digest && { sha256: Uint8Array.from(digest).buffer }),
+        toJSON: () => digest ? { sha256: digest.toString('hex') } : {},
+      },
       /** @param {Headers} headers */
       writeHttpMetadata(headers) {
-        if (info.contentType) headers.set('content-type', info.contentType);
+        if (info.ContentType) headers.set('content-type', info.ContentType);
+        if (info.CacheControl) headers.set('cache-control', info.CacheControl);
       },
     };
-    if (!withBody) return base;
+    if (!buf) return base;
     return {
       ...base,
       body: bufferToReadableStream(buf),
@@ -108,17 +118,7 @@ export async function createS3Bucket(cfg) {
       try {
         const res = await client.send(new GetObjectCommand({ Bucket, Key: key, Range }));
         const buf = await streamToBuffer(res.Body);
-        return toObject(
-          key,
-          buf,
-          {
-            contentType: res.ContentType,
-            customMetadata: res.Metadata,
-            etag: res.ETag,
-            uploaded: res.LastModified,
-          },
-          true,
-        );
+        return toObject(key, buf.length, res, buf);
       } catch (err) {
         if (isNotFound(err)) return null;
         throw err;
@@ -129,18 +129,7 @@ export async function createS3Bucket(cfg) {
     async head(key) {
       try {
         const res = await client.send(new HeadObjectCommand({ Bucket, Key: key }));
-        const size = Number(res.ContentLength ?? 0);
-        return toObject(
-          key,
-          Buffer.alloc(size),
-          {
-            contentType: res.ContentType,
-            customMetadata: res.Metadata,
-            etag: res.ETag,
-            uploaded: res.LastModified,
-          },
-          false,
-        );
+        return toObject(key, Number(res.ContentLength ?? 0), res);
       } catch (err) {
         if (isNotFound(err)) return null;
         throw err;
@@ -150,42 +139,119 @@ export async function createS3Bucket(cfg) {
     /**
      * @param {string} key
      * @param {ArrayBuffer|ArrayBufferView|string|ReadableStream|Blob} value
-     * @param {{ httpMetadata?: Record<string, string>, customMetadata?: Record<string, string> }} [opts]
+     * @param {R2PutOptions} [opts]
      */
     async put(key, value, opts) {
+      const condition = putCondition(opts?.onlyIf);
+      const metadata = opts?.httpMetadata;
+      const info = {
+        ContentType: metadata instanceof Headers
+          ? metadata.get('content-type') ?? undefined
+          : metadata?.contentType,
+        CacheControl: metadata instanceof Headers
+          ? metadata.get('cache-control') ?? undefined
+          : metadata?.cacheControl,
+        Metadata: opts?.customMetadata,
+        ChecksumSHA256: sha256Header(opts?.sha256),
+      };
       const buf = await toBuffer(value);
-      const contentType = opts?.httpMetadata?.contentType;
-      await client.send(
-        new PutObjectCommand({
-          Bucket,
-          Key: key,
-          Body: buf,
-          ContentType: contentType,
-          Metadata: opts?.customMetadata,
-        }),
-      );
-      return toObject(key, buf, { contentType, customMetadata: opts?.customMetadata }, false);
+      try {
+        const res = await client.send(
+          new PutObjectCommand({ Bucket, Key: key, Body: buf, ...info, ...condition }),
+        );
+        return toObject(key, buf.length, { ...info, ETag: res.ETag });
+      } catch (err) {
+        // R2 returns null on a failed precondition. Propagate retryable 409 conflicts.
+        if (condition && err?.$metadata?.httpStatusCode === 412) return null;
+        throw err;
+      }
     },
 
-    /** @param {string} key */
-    async delete(key) {
-      await client.send(new DeleteObjectCommand({ Bucket, Key: key }));
+    /** @param {string | string[]} keys */
+    async delete(keys) {
+      if (typeof keys === 'string') {
+        await client.send(new DeleteObjectCommand({ Bucket, Key: keys }));
+        return;
+      }
+      if (!Array.isArray(keys) || keys.some((key) => typeof key !== 'string' || !key)) {
+        throw new TypeError('Expected an array of object keys');
+      }
+      for (let offset = 0; offset < keys.length; offset += 1000) {
+        const Objects = keys.slice(offset, offset + 1000).map((Key) => ({ Key }));
+        const res = await client.send(
+          new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } }),
+        );
+        // S3 can return HTTP 200 with per-key failures. Reject so the caller
+        // keeps its deletion queue and can safely retry the entire batch.
+        if (res.Errors?.length) {
+          throw new Error(`S3 failed to delete ${res.Errors.length} object(s)`);
+        }
+      }
     },
 
-    /** @param {{ prefix?: string }} [opts] */
+    /** @param {R2ListOptions} [opts] */
     async list(opts) {
       const res = await client.send(
-        new ListObjectsV2Command({ Bucket, Prefix: opts?.prefix ?? undefined }),
+        new ListObjectsV2Command({
+          Bucket,
+          Prefix: opts?.prefix,
+          MaxKeys: opts?.limit,
+          ContinuationToken: opts?.cursor,
+          Delimiter: opts?.delimiter,
+          StartAfter: opts?.startAfter,
+        }),
       );
-      const objects = (res.Contents ?? []).map((o) =>
-        toObject(o.Key, Buffer.alloc(Number(o.Size ?? 0)), {
-          etag: o.ETag,
-          uploaded: o.LastModified,
-        }, false),
-      );
-      return { objects, truncated: Boolean(res.IsTruncated), delimitedPrefixes: [] };
+      if (res.IsTruncated && !res.NextContinuationToken) {
+        throw new Error('S3 returned a truncated page without a continuation token');
+      }
+      return {
+        objects: (res.Contents ?? []).map((o) => toObject(o.Key, Number(o.Size ?? 0), o)),
+        delimitedPrefixes: (res.CommonPrefixes ?? []).map((p) => p.Prefix),
+        truncated: Boolean(res.IsTruncated),
+        ...(res.IsTruncated && { cursor: res.NextContinuationToken }),
+      };
     },
   };
+}
+
+/**
+ * Use an atomic S3 precondition. A separate HEAD before PUT would race other writers.
+ * @param {R2Conditional | Headers | undefined} onlyIf
+ */
+function putCondition(onlyIf) {
+  if (!onlyIf) return;
+  const headers = onlyIf instanceof Headers;
+  const match = headers ? onlyIf.get('if-match') : onlyIf.etagMatches;
+  const none = headers ? onlyIf.get('if-none-match') : onlyIf.etagDoesNotMatch;
+  const dated = headers
+    ? onlyIf.has('if-modified-since') || onlyIf.has('if-unmodified-since')
+    : onlyIf.uploadedBefore || onlyIf.uploadedAfter;
+  if (dated || (match != null && none != null) || (none != null && none !== '*')) {
+    throw new TypeError('S3 PUT supports a single If-Match or If-None-Match: * condition');
+  }
+  if (none === '*') return { IfNoneMatch: '*' };
+  if (match != null) {
+    if (!match) throw new TypeError('Expected a non-empty ETag');
+    return { IfMatch: match === '*' || match.startsWith('"') ? match : `"${match}"` };
+  }
+}
+
+/**
+ * R2 accepts a binary or hex digest. S3 expects base64.
+ * @param {R2PutOptions['sha256']} value
+ */
+function sha256Header(value) {
+  if (value === undefined) return;
+  if (typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value)) {
+    return Buffer.from(value, 'hex').toString('base64');
+  }
+  if (ArrayBuffer.isView(value) && value.byteLength === 32) {
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64');
+  }
+  if (value instanceof ArrayBuffer && value.byteLength === 32) {
+    return Buffer.from(value).toString('base64');
+  }
+  throw new TypeError('Expected a 32-byte or 64-digit hexadecimal SHA-256 digest');
 }
 
 /** @param {{ offset?: number, length?: number }} [range] */

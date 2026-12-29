@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { Cron } from 'croner';
 import { createCloudEnv, settleEnv } from './index.mjs';
 import { createUnsupportedBinding } from './adapters/unsupported.mjs';
 
@@ -38,6 +39,10 @@ export async function startLocalHost({ config }) {
   //    type stripping); the CLI launches us with one.
   const workerMod = await import(mainUrl);
   const handler = workerMod.default ?? workerMod;
+  // Validate every trigger before starting any timers, bindings or HTTP listeners.
+  const jobs = typeof handler.scheduled === 'function'
+    ? (wrangler.triggers?.crons ?? []).map(compileTrigger)
+    : [];
 
   // Discover DO classes the worker re-exports (CallSession, SmsConversation…).
   /** @type {Record<string, new (s: any, e: any) => any>} */
@@ -97,15 +102,14 @@ export async function startLocalHost({ config }) {
     fetch: (/** @type {Request} */ request) => handler.fetch(request, env, ctx),
   });
 
-  // Cron: tick scheduled() on the worker's cadence (default every minute).
-  let cronTimer = null;
-  const crons = wrangler?.triggers?.crons;
-  if (Array.isArray(crons) && crons.length > 0 && typeof handler.scheduled === 'function') {
-    cronTimer = setInterval(() => {
-      Promise.resolve(
-        handler.scheduled({ cron: crons[0], scheduledTime: Date.now() }, env, ctx),
-      ).catch((err) => console.error('[mieweb] scheduled() threw', err));
-    }, 60_000);
+  for (const { cron, job } of jobs) {
+    job.schedule(() => {
+      // previousRuns is exclusive. Include an on-time tick and recover the actual
+      // matching boundary even if the event loop ran the callback late.
+      const [boundary] = job.previousRuns(1, new Date(Date.now() + 1));
+      const controller = { type: 'scheduled', cron, scheduledTime: boundary.getTime(), noRetry() {} };
+      return handler.scheduled(controller, env, makeExecutionContext());
+    });
   }
 
   console.log(`[mieweb] local host listening on http://localhost:${port} (target=${config.target})`);
@@ -113,10 +117,30 @@ export async function startLocalHost({ config }) {
   return {
     port,
     stop() {
-      if (cronTimer) clearInterval(cronTimer);
+      for (const { job } of jobs) job.stop();
       server?.close?.();
     },
   };
+}
+
+/** @param {string} cron Original Wrangler expression, including whitespace and casing. */
+function compileTrigger(cron) {
+  // Croner also accepts ISO dates, aliases and extra operators outside Workers' syntax.
+  if (typeof cron !== 'string' || !/^[\da-z*,/#\s-]+$/i.test(cron) || /(^|[\s,])\//.test(cron)) {
+    throw new Error(`[mieweb] invalid cron trigger: ${cron}`);
+  }
+  const fields = cron.trim().split(/\s+/);
+  // A standalone L in the weekday field means Saturday in Cloudflare's parser.
+  if (fields[4] === 'L') fields[4] = 'SAT';
+  const job = new Cron(fields.join(' '), {
+    mode: '5-part',
+    timezone: 'UTC',
+    alternativeWeekdays: true, // Workers use 1 = Sunday through 7 = Saturday.
+    sloppyRanges: true, // Allow a step from a starting value, e.g. 5/10.
+    unref: true,
+    catch: (err) => console.error(`[mieweb] scheduled() failed for ${cron}`, err),
+  });
+  return { cron, job };
 }
 
 /** Minimal ExecutionContext: runs waitUntil work but doesn't block responses. */

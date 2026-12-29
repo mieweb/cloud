@@ -20,7 +20,7 @@
     "better-sqlite3": "^13.0.0",
     "sqlite-vec": "^0.1.6",
     "@libsql/client": "^0.14.0",
-    "@aws-sdk/client-s3": "^3.600.0",
+    "@aws-sdk/client-s3": "^3.700.0",
     "ioredis": "^5.4.1"
   }
 }

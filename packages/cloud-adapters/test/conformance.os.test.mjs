@@ -27,7 +27,10 @@ import {
 const LIBSQL_URL = process.env.MIEWEB_LIBSQL_URL ?? 'http://localhost:8080';
 const S3_ENDPOINT = process.env.MIEWEB_S3_ENDPOINT ?? 'http://localhost:9000';
 const VALKEY = { host: '127.0.0.1', port: 6379 };
-const S3_CREDS = { accessKeyId: 'minioadmin', secretAccessKey: 'minioadmin' };
+const S3_CREDS = {
+  accessKeyId: process.env.MIEWEB_TEST_S3_ACCESS_KEY_ID ?? 'minioadmin',
+  secretAccessKey: process.env.MIEWEB_TEST_S3_SECRET_ACCESS_KEY ?? 'minioadmin',
+};
 
 async function reachable(url) {
   try {
@@ -167,11 +170,28 @@ test('R2 (s3): put/get/range/head/list/delete + metadata', async (t) => {
   const head = await r2.head('greeting.txt');
   assert.equal(head.size, 11);
 
-  await r2.put('docs/a.txt', 'a');
+  const options = {
+    onlyIf: { etagDoesNotMatch: '*' },
+    httpMetadata: { cacheControl: 'no-store' },
+    sha256: await crypto.subtle.digest('SHA-256', new TextEncoder().encode('a')),
+  };
+  const created = await r2.put('docs/a.txt', 'a', options);
+  assert.equal(created.size, 1);
+  assert.equal(await r2.put('docs/a.txt', 'other', { onlyIf: options.onlyIf }), null);
+  assert.equal(await (await r2.get('docs/a.txt')).text(), 'a');
+  assert.equal((await r2.head('docs/a.txt')).httpMetadata.cacheControl, 'no-store');
+  await assert.rejects(r2.put('docs/b.txt', 'b', options)); // digest belongs to 'a'
   await r2.put('docs/b.txt', 'b');
-  const listed = await r2.list({ prefix: 'docs/' });
-  assert.deepEqual(listed.objects.map((o) => o.key).sort(), ['docs/a.txt', 'docs/b.txt']);
+  const first = await r2.list({ prefix: 'docs/', limit: 1 });
+  assert.equal(first.truncated, true);
+  assert.deepEqual(first.objects.map((o) => o.key), ['docs/a.txt']);
+  const second = await r2.list({ prefix: 'docs/', limit: 1, cursor: first.cursor });
+  assert.equal(second.truncated, false);
+  assert.deepEqual(second.objects.map((o) => o.key), ['docs/b.txt']);
 
+  await r2.delete(['docs/a.txt', 'docs/b.txt']);
+  assert.equal(await r2.head('docs/a.txt'), null);
+  assert.equal(await r2.head('docs/b.txt'), null);
   await r2.delete('greeting.txt');
   assert.equal(await r2.get('greeting.txt'), null);
 });

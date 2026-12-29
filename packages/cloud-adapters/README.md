@@ -35,6 +35,33 @@ pnpm add -D @libsql/client @aws-sdk/client-s3 ioredis
 Copy the `targets.mieweb` block from [`mieweb.sample.jsonc`](./mieweb.sample.jsonc)
 into the app's `mieweb.jsonc`, then `mieweb --target mieweb dev`.
 
+### S3-backed R2 buckets
+
+Use `@aws-sdk/client-s3` 3.700.0 or newer within v3 and an endpoint that enforces
+conditional writes and SHA-256 checksums. The S3 driver supports create-only
+`put` with `onlyIf: { etagDoesNotMatch: '*' }` and replacement with
+`onlyIf: { etagMatches: etag }`. A failed precondition returns `null`.
+Conflicts (HTTP 409) and unsupported conditions throw. The driver accepts
+binary or hexadecimal SHA-256 digests and preserves `contentType` and `cacheControl`.
+
+`list` passes the opaque cursor from one page to the next. Keep the same prefix
+and continue while `truncated` is true. `delete` accepts a key or an array,
+splits arrays into requests of up to 1,000 keys, and rejects on any per-key
+failure. Some objects may already be gone when a batch fails.
+
+### Scheduled Workers
+
+On both Node targets, each five-field expression in `triggers.crons` runs in
+UTC. The handler receives the original expression in `controller.cron` and
+the matching time in epoch milliseconds in `controller.scheduledTime`.
+Weekdays run from 1 (Sunday) to 7 (Saturday). The host validates expressions
+at startup using Croner. Some Cloudflare extensions, including day-of-month
+offsets such as `L-3`, are unsupported.
+
+Each running host schedules its own jobs. Stopping the host cancels pending
+timers. Jobs missed during downtime are skipped. If you run multiple replicas,
+ensure duplicate invocations are safe or run the schedules on one host.
+
 ## Develop / test against live infra
 
 ```sh
@@ -45,6 +72,10 @@ pnpm --filter @mieweb/cloud-adapters infra:down  # tear down (-v removes volumes
 
 Both suites self-skip whatever isn't installed or reachable, so `pnpm -r test`
 stays green without Docker or native builds.
+
+To run the live bucket tests against a separate disposable MinIO instance,
+set `MIEWEB_S3_ENDPOINT`, `MIEWEB_TEST_S3_ACCESS_KEY_ID` and
+`MIEWEB_TEST_S3_SECRET_ACCESS_KEY`. The tests create a bucket with a random name.
 
 **Status: 0.x — the API may change between minor versions.**
 
