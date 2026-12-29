@@ -12,20 +12,40 @@ test('a blank report requires no credentials or requests', async () => {
   await syncCloudflareIssue('Version 5\n<!-- contract-diff -->\n', {}, assert.fail);
 });
 
-test('create only if no marked bot issue exists, excluding PRs and user copies', async () => {
+test('create only if no trusted tracker exists, excluding PRs and user copies', async () => {
   const calls = [];
   await syncCloudflareIssue('new\n', env, async (url, options) => {
     calls.push([options.method, url]);
     assert.equal(options.headers.Authorization, 'Bearer test');
     if (options.method === 'GET') return Response.json([
       { user: bot, body: section('old'), pull_request: {} },
-      { user: { login: 'user' }, body: section('old') },
+      { user: { login: 'user' }, author_association: 'NONE', body: section('old') },
+      { author_association: 'MEMBER', body: 'a separate runtime issue' },
       { user: bot, body: 'other issue' },
     ]);
     assert.equal(JSON.parse(options.body).body, section('new'));
     return Response.json({ number: 42 });
   });
   assert.deepEqual(calls, [['GET', base + '?state=all&per_page=100&page=1'], ['POST', base]]);
+});
+
+test('prefer an open maintainer tracker on a later page over a closed bot tracker', async () => {
+  const result = await syncCloudflareIssue('new', env, async (url, options) => {
+    if (url.endsWith('page=1')) {
+      return Response.json([{ number: 12, user: bot, state: 'closed', body: section('old') }], {
+        headers: { Link: `<${base}?page=2>; rel="next"` },
+      });
+    }
+    if (url.endsWith('page=2')) return Response.json([{
+      number: 11, user: { login: 'maintainer' }, author_association: 'MEMBER', state: 'open',
+      body: 'Review notes\n' + section('old'),
+    }]);
+    assert.equal(options.method, 'PATCH');
+    assert.equal(url, base + '/11');
+    assert.deepEqual(JSON.parse(options.body), { body: 'Review notes\n' + section('new') });
+    return Response.json({});
+  });
+  assert.equal(result, 'Updated issue #11.');
 });
 
 for (const state of ['open', 'closed']) {
