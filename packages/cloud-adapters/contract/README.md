@@ -12,6 +12,7 @@ From the repository root, install with `pnpm install --frozen-lockfile`, then ru
 | --- | --- |
 | `pnpm typecheck` | The public aliases still match Cloudflare, including queue payloads and handler types. |
 | `pnpm check:contracts` | The inferred adapter types still match the reviewed member map. CI fails on drift in either direction. |
+| `pnpm check:cloudflare-upstream` | Compare the locked Workers types with the latest release on npm. Add a file path to save the Markdown report. |
 | `pnpm --filter @mieweb/cloud-adapters test` | The normal suite runs each probe. Only an exact known deviation gets a TODO. A different failure breaks CI. |
 | `pnpm check:contracts --strict` | Also runs the probes with every TODO exemption disabled. The current failures below produce exit code 1 and show actual versus expected values. |
 
@@ -47,6 +48,16 @@ The middle column records observed behavior from the probes. The last column lis
 | [Worker lifecycle · both targets](../src/host.mjs) | The host probes exercise scheduled dispatch and container fallback. | The host wires fetch, queue and scheduled handlers. Check queue execution context, `waitUntil` draining and pass-through behavior. Other handler types lack dispatch paths. |
 
 [Storage probes](../test/r2-contract.test.mjs) follow the [R2 API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/), [S3 conditional-write behavior](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html) and [HEAD checksum requirements](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html). Rejection before dispatch is the project safeguard for unsupported write protections. The [host probes](../test/host-contract.test.mjs) check [scheduled events](https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/). The [other binding probes](../test/bindings-contract.test.mjs) use the pinned Workers declarations as the reference.
+
+## Weekly Cloudflare comparison
+
+The [Cloudflare contract watch](../../../.github/workflows/cloudflare-contract.yml) runs on the default branch every Monday at 13:17 UTC. It checks the reviewed map first, then loads `@cloudflare/workers-types@latest` in a temporary directory with install scripts disabled. This includes new major versions and leaves the lockfile and map untouched.
+
+The report shows changes to members and overloads on the types in the adapter map, selected related types, and each driver's compatibility results. A published release that breaks compilation of the fixture produces a diagnostic report. A broken baseline or failed download fails the job.
+
+Scheduled runs open one tracking issue and update it when the findings change. Closing the issue acknowledges those findings. New findings reopen it. Version changes alone and empty reports leave the issue alone. Keep maintainer notes outside the generated section.
+
+Pull requests that change the check get a read-only preview. Manual runs also preview by default. To publish a report manually, run the workflow on the default branch with `publish_issue` enabled. [Issue #39](https://github.com/mieweb/cloud/issues/39) tracks the separate monthly check for runtime behavior that declarations cannot show.
 
 ## Updating the contract
 

@@ -1,0 +1,90 @@
+name: Cloudflare contract watch
+
+on:
+  schedule:
+    - cron: '17 13 * * 1' # Monday at 13:17 UTC
+  workflow_dispatch:
+    inputs:
+      publish_issue:
+        description: Open or update the tracking issue on the default branch
+        type: boolean
+        default: false
+  # Preview changes to this workflow without granting issue access to PR code.
+  pull_request:
+    paths:
+      - .github/workflows/cloudflare-contract.yml
+      - scripts/*cloudflare*.mjs
+      - packages/cloud-adapters/contract/cloudflare.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-contract-${{ github.event.pull_request.number || 'default' }}
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node --test scripts/*cloudflare*.test.mjs
+      - run: pnpm check:contracts
+      - name: Compare locked and latest Workers types
+        id: compare
+        env:
+          CONTRACT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          report="$RUNNER_TEMP/contract-report.md"
+          pnpm check:cloudflare-upstream "$report"
+          test -f "$report"
+          if [[ -s "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No Cloudflare contract changes." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.compare.outputs.changed == 'true'
+        with:
+          name: cloudflare-contract
+          path: ${{ runner.temp }}/contract-report.md
+          if-no-files-found: error
+          retention-days: 14
+
+  report:
+    needs: compare
+    if: >-
+      needs.compare.outputs.changed == 'true' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish_issue))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloudflare-contract
+          path: ${{ runner.temp }}
+      - name: Sync the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sync-cloudflare-issue.mjs "$RUNNER_TEMP/contract-report.md"

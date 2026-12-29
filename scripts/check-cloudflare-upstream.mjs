@@ -1,0 +1,124 @@
+// Compare two resolutions of the same adapter fixture. Download declarations into a
+// temporary prefix so a new major can be evaluated without touching the workspace.
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { loadContract, memberStatuses } from './cloudflare-contract.mjs';
+
+// An overload can change while the driver remains in the same compatibility category.
+function signatures({ checker, source, drivers }) {
+  const references = new Map();
+  for (const driver of drivers) {
+    // Both Surface<Reference, Driver> and Options<Reference, Driver> put the native type first.
+    const node = driver.valueDeclaration.type.typeArguments?.[0];
+    if (!node) throw new Error('No Cloudflare reference type for ' + driver.name);
+    references.set(node.getText(source), checker.getTypeFromTypeNode(node));
+  }
+  // Method signatures often refer to a named type without expanding its fields.
+  for (const name of [
+    'ExportedHandler', 'D1Result', 'D1Meta', 'R2Conditional', 'R2HTTPMetadata', 'R2Checksums',
+    'KVNamespacePutOptions', 'QueueSendOptions', 'QueueSendBatchOptions', 'QueueRetryOptions',
+    'DurableObjectListOptions', 'VectorizeQueryOptions', 'VectorizeVector',
+  ]) {
+    const symbol = checker.resolveName(name, source, ts.SymbolFlags.Type, false);
+    if (symbol) references.set(name, checker.getDeclaredTypeOfSymbol(symbol));
+  }
+  const result = new Map();
+  for (const [name, type] of references) {
+    for (const member of type.getProperties()) {
+      const info = checker.getTypeOfSymbolAtLocation(member, source);
+      const optional = member.flags & ts.SymbolFlags.Optional ? 'optional ' : '';
+      const readonly = member.declarations?.some((d) =>
+        ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Readonly);
+      const key = name + '.' + member.name;
+      const modifiers = (readonly ? 'readonly ' : '') + optional;
+      const calls = info.getCallSignatures();
+      if (calls.length > 1) {
+        // Only list the affected overloads. A full KV method may span several screens.
+        calls.forEach((call, index) => {
+          const signature = checker.signatureToString(call, source, ts.TypeFormatFlags.NoTruncation);
+          result.set(key + ' (overload ' + (index + 1) + ')', modifiers + signature);
+        });
+      } else {
+        result.set(key, modifiers + checker.typeToString(info, source, ts.TypeFormatFlags.NoTruncation));
+      }
+    }
+  }
+  return result;
+}
+
+function statuses(contract) {
+  const result = new Map();
+  for (const [driver, members] of memberStatuses(contract)) {
+    for (const [member, status] of members) result.set(driver + ' · ' + member, status);
+  }
+  return result;
+}
+
+function diff(before, after) {
+  const lines = [];
+  for (const key of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+    if (before.get(key) === after.get(key)) continue;
+    if (before.has(key)) lines.push('- ' + key + ': ' + before.get(key));
+    if (after.has(key)) lines.push('+ ' + key + ': ' + after.get(key));
+  }
+  return lines;
+}
+
+// Keep untrusted declarations inside code fences, including multiline diagnostics.
+function section(title, lines) {
+  if (!lines.length) return '';
+  const content = lines.map((line) => line.replaceAll('`', 'ˋ').replace(/[\r\n]+/g, ' ')).join('\n');
+  return '### ' + title + '\n\n```diff\n' + content + '\n```';
+}
+
+export function compareContracts(pinned, latest, runUrl) {
+  if (pinned.diagnostics) throw new Error(pinned.diagnostics.join('\n'));
+  const changes = latest.diagnostics
+    ? section('The published types no longer compile with the fixture', latest.diagnostics)
+    : [
+        section('Cloudflare declarations', diff(signatures(pinned), signatures(latest))),
+        section('Adapter compatibility', diff(statuses(pinned), statuses(latest))),
+      ].filter(Boolean).join('\n\n');
+  if (!changes) return '';
+
+  // Leave room for GitHub's issue body limit and any maintainer notes. Retain the
+  // full diff's identity even when the last changed member falls outside the preview.
+  const preview = changes.length > 48000
+    ? changes.slice(0, 48000).split('\n').slice(0, -1).join('\n') +
+      '\n```\n\nPreview truncated. Full diff SHA-256 `' + createHash('sha256').update(changes).digest('hex') + '`.'
+    : changes;
+  return [
+    'Review changes to `@cloudflare/workers-types` from `' + pinned.version + '` (locked) to `' +
+      latest.version + '` (published).',
+    'Run `pnpm check:cloudflare-upstream` to compare with the latest release. ' +
+      'Check affected adapters before updating the dependency or the reviewed type map.',
+    ...(runUrl ? ['[Comparison run](' + runUrl + ')'] : []),
+    '<!-- contract-diff -->',
+    preview,
+  ].join('\n\n') + '\n';
+}
+
+if (import.meta.main) {
+  const [output, ...extra] = process.argv.slice(2);
+  if (extra.length) throw new Error('Usage: pnpm check:cloudflare-upstream [report.md]');
+  const pinned = loadContract();
+  if (pinned.diagnostics) throw new Error(pinned.diagnostics.join('\n'));
+  const dir = mkdtempSync(join(tmpdir(), 'workers-types-'));
+  try {
+    execFileSync('npm', [
+      'install', '--prefix', dir, '--ignore-scripts', '--no-save', '--no-package-lock',
+      '--no-fund', '--no-audit', '--prefer-online', '--registry=https://registry.npmjs.org/',
+      '@cloudflare/workers-types@latest',
+    ], { cwd: dir, stdio: 'inherit' });
+    const latest = loadContract(join(dir, 'node_modules/@cloudflare/workers-types'));
+    const report = compareContracts(pinned, latest, process.env.CONTRACT_RUN_URL);
+    if (output) writeFileSync(output, report);
+    console.log(report || 'No contract changes between ' + pinned.version + ' and ' + latest.version + '.');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
