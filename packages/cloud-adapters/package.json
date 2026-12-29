@@ -24,7 +24,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "infra:up": "docker compose up -d --wait",
+    "infra:up": "docker compose up -d --wait && node wait-for-infra.mjs",
     "infra:down": "docker compose down -v",
     "prepublishOnly": "node ../../scripts/require-pnpm-publish.mjs"
   },
@@ -66,6 +66,7 @@
   "files": [
     "src",
     "docker-compose.yml",
+    "wait-for-infra.mjs",
     "mieweb.sample.jsonc"
   ]
 }

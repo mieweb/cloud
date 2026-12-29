@@ -10,6 +10,8 @@ bucket.list({ prefix: 'docs/', limit: 2, cursor: 'token' });
 bucket.put('key', 'value', { sha256: 42 });
 // @ts-expect-error The driver only supports create-only If-None-Match.
 bucket.put('key', 'value', { onlyIf: { etagDoesNotMatch: 'v1' } });
+// @ts-expect-error A PUT cannot combine If-Match with If-None-Match.
+bucket.put('key', 'value', { onlyIf: { etagMatches: 'v1', etagDoesNotMatch: '*' } });
 // @ts-expect-error Customer encryption keys are unsupported.
 bucket.put('key', 'value', { ssecKey: 'key' });
 // @ts-expect-error A page size must be numeric.

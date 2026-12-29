@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { rmSync } from 'node:fs';
 
+import { waitForInfra } from '../../cloud-adapters/wait-for-infra.mjs';
 import { checkLiveR2, composeMinio } from '../../cloud-adapters/test-support/live-r2.mjs';
 import { runSurfaceChecks } from './surfaces.mjs';
 
@@ -117,9 +118,7 @@ async function runDocker() {
     return { target: 'docker', status: 'skip', reason: 'docker compose up failed' };
   }
   try {
-    // Neither image has an in-container health probe. Wait before exercising either service.
-    await waitForUrl('http://localhost:8080/health', 30_000, 'libSQL');
-    await waitForUrl(`${composeMinio.endpoint}/minio/health/ready`, 30_000, 'MinIO');
+    await waitForInfra();
     await checkLiveR2(composeMinio);
     log('  ✓ live R2 on MinIO (conditions, checksums, metadata, ranges, pagination, deletes)');
     return await runHostTarget('mieweb', { mustPass: CORE.concat('vector') });
@@ -214,20 +213,6 @@ function captureTail(child, max = 40) {
   child.stdout?.on('data', onData);
   child.stderr?.on('data', onData);
   return lines;
-}
-
-async function waitForUrl(url, timeoutMs, label) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(1000) });
-      if (res.ok) return;
-    } catch {
-      // not up yet
-    }
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  throw new Error(`timed out waiting for ${label} at ${url}`);
 }
 
 async function waitForHealth(baseUrl, timeoutMs, child, tail) {

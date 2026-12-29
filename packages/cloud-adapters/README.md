@@ -57,8 +57,9 @@ still ignores write conditions.
 `list` passes the opaque cursor from one page to the next. Keep the same prefix
 and continue while `truncated` is true. `delete` accepts a key or an array and
 batches up to 1,000 keys per request. Keys that XML cannot represent are
-deleted individually. On a partial batch failure, inspect `AggregateError.errors`
-for the S3 keys and error codes. Earlier deletions may have succeeded.
+deleted individually. The driver collects per-key errors across all
+successful batch responses. Inspect `AggregateError.errors` for their S3 keys
+and error codes. A request-level failure can interrupt the remaining batches.
 
 ### Scheduled Workers
 
@@ -66,7 +67,9 @@ On both Node targets, each five-field expression in `triggers.crons` runs in
 UTC. The handler receives the original expression in `controller.cron` and
 the timer's scheduled deadline in epoch milliseconds in `controller.scheduledTime`.
 A delayed callback keeps that deadline and resumes at the next future match.
-Month ranges can wrap across December. For example, `NOV-FEB/2` selects November and January.
+Wrapped ranges keep their step across boundaries. For example, `NOV-FEB/2`
+selects November and January, and `0 20-4/2 * * *` runs every two hours
+from 20:00 through 04:00 UTC.
 Weekdays run from 1 (Sunday) to 7 (Saturday). The host validates expressions
 at startup using Croner. Some Cloudflare extensions, including day-of-month
 offsets such as `L-3`, are unsupported.
@@ -83,7 +86,8 @@ pnpm --filter @mieweb/cloud-adapters test        # local + os conformance suites
 pnpm --filter @mieweb/cloud-adapters infra:down  # tear down (-v removes volumes)
 ```
 
-Both suites self-skip whatever isn't installed or reachable, so `pnpm -r test`
+`infra:up` waits for MinIO and libSQL to respond to their health checks and
+for Valkey to pass its Compose check. Both suites skip unavailable services, so `pnpm -r test`
 stays green without Docker or native builds.
 
 To run the live bucket tests against a separate disposable MinIO instance,

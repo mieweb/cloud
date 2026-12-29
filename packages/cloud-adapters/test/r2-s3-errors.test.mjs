@@ -74,6 +74,25 @@ test('partial deletion preserves the failed keys, codes and messages', async (t)
   });
 });
 
+test('delete finishes all batches before reporting per-key failures across batches', async (t) => {
+  const { bucket, requests } = await s3(t,
+    { body: '<DeleteResult><Error><Key>k0</Key><Code>AccessDenied</Code></Error></DeleteResult>' },
+    { body: '<DeleteResult><Error><Key>k1000</Key><Code>InternalError</Code></Error></DeleteResult>' },
+    { body: '<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>' },
+  );
+  const keys = Array.from({ length: 2001 }, (_, i) => `k${i}`);
+  await assert.rejects(bucket.delete(keys), (err) => {
+    assert.ok(err instanceof AggregateError);
+    assert.deepEqual(err.errors, [
+      { Key: 'k0', Code: 'AccessDenied' },
+      { Key: 'k1000', Code: 'InternalError' },
+    ]);
+    return true;
+  });
+  assert.equal(requests.length, 3);
+  assert.match(requests[2].body, /<Key>k2000<\/Key>/);
+});
+
 test('delete sends XML-incompatible keys individually and batches the rest', async (t) => {
   const { bucket, requests } = await s3(t, ({ method }) =>
     method === 'DELETE' ? { status: 204 } : { body: '<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>' },

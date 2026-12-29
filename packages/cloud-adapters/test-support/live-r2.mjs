@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createS3Bucket } from '../src/os/index.mjs';
+import { minioEndpoint } from '../wait-for-infra.mjs';
 
 export const composeMinio = {
-  endpoint: 'http://localhost:9000',
+  endpoint: minioEndpoint,
   accessKeyId: 'minioadmin',
   secretAccessKey: 'minioadmin',
 };

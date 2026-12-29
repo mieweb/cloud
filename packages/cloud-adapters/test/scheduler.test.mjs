@@ -66,6 +66,43 @@ test('overlapping UTC triggers preserve their expressions and use Sunday=1 throu
   assert.deepEqual(calls.slice(2).sort(), [sunday, named].sort());
 });
 
+test('overnight hour and minute ranges keep their step across midnight', async (t) => {
+  const tick = clock(t, '2026-12-31T19:59Z');
+  const overnight = '0 20-4/2 * * *';
+  const minutes = '56-5/3 23-0 * * *';
+  const calls = [];
+  t.mock.method(worker, 'scheduled', ({ cron, scheduledTime }) => {
+    calls.push([cron, new Date(scheduledTime).toISOString().slice(11, 16)]);
+  });
+  const host = await start([overnight, minutes]);
+  t.after(() => host.stop());
+  for (let i = 0; i < 10 * 60; i++) tick(60_000);
+  assert.deepEqual(calls, [
+    [overnight, '20:00'], [overnight, '22:00'],
+    [minutes, '23:02'], [minutes, '23:05'], [minutes, '23:56'], [minutes, '23:59'],
+    [overnight, '00:00'],
+    [minutes, '00:02'], [minutes, '00:05'], [minutes, '00:56'], [minutes, '00:59'],
+    [overnight, '02:00'], [overnight, '04:00'],
+  ]);
+});
+
+test('wrapped days step through the end of the month and Saturday to Sunday', async (t) => {
+  const tick = clock(t, '2027-01-28T00:00Z');
+  const dates = '0 0 29-3/2 * *';
+  const named = '0 0 * * sAt-WeD/2';
+  const numeric = '0 0 * * 7-4/2';
+  const days = { [dates]: [], [named]: [], [numeric]: [] };
+  t.mock.method(worker, 'scheduled', ({ cron, scheduledTime }) => {
+    days[cron].push(new Date(scheduledTime).getUTCDate());
+  });
+  const host = await start([dates, named, numeric]);
+  t.after(() => host.stop());
+  for (let day = 0; day < 7; day++) tick(86_400_000);
+  assert.deepEqual(days[dates], [29, 31, 2]);
+  assert.deepEqual(days[named], [30, 1, 3]);
+  assert.deepEqual(days[numeric], days[named]);
+});
+
 test('wrapped month ranges keep their step across December and preserve the original cron', async (t) => {
   const tick = clock(t, '2026-10-01T00:00Z');
   const winter = '0 0 1 NOV-FEB *';
@@ -112,6 +149,9 @@ test('invalid triggers fail startup without scheduling earlier triggers', async 
   for (const cron of [
     '* * * * * *', '0 0 * * 0', '60 * * * *', '@daily', '/5 * * * *',
     '0 0 * NOV-FEB/0 *', '0 0 * 11-2/13 *', '0 0 * 13-2 *', '0 0 * 11-0 *',
+    '60-5 * * * *', '55-5/0 * * * *', '0 24-4 * * *', '0 20-4/24 * * *',
+    '0 0 31-0 * *', '0 0 32-3 * *', '0 0 * * 7-0', '0 0 * * 8-2',
+    '0 0 * NOV-XYZ *', '0 0 * * SAT-XYZ', '0 20-JAN * * *',
   ]) {
     await assert.rejects(start(['* * * * *', cron]), /cron/i);
   }

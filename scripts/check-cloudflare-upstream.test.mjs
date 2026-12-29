@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { loadContract } from './cloudflare-contract.mjs';
-import { compareContracts } from './check-cloudflare-upstream.mjs';
+import { compareContracts, installCommand } from './check-cloudflare-upstream.mjs';
 
 const pinned = loadContract();
 const reference = readFileSync('node_modules/@cloudflare/workers-types/index.d.ts', 'utf8');
@@ -108,4 +108,12 @@ test('direct invocation validates arguments without a registry request', () => {
     { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Usage: pnpm check:cloudflare-upstream/);
+});
+
+test('Windows invokes npm.cmd with the same fixed install arguments and a relative prefix', () => {
+  const [npm, args] = installCommand('linux');
+  assert.equal(npm, 'npm');
+  assert.deepEqual(args.slice(0, 3), ['install', '--prefix', '.']);
+  assert.ok(args.includes('--ignore-scripts'));
+  assert.deepEqual(installCommand('win32'), ['cmd.exe', ['/d', '/s', '/c', 'npm.cmd ' + args.join(' ')]]);
 });

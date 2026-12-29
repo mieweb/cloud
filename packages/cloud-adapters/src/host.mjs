@@ -143,10 +143,9 @@ function compileTrigger(cron) {
   }
   const fields = cron.trim().split(/\s+/);
   if (fields.length !== 5) throw new Error(`[mieweb] invalid cron trigger: ${cron}`);
-  fields[3] = fields[3].split(',').map(expandWrappedMonths).join(',');
   // A standalone L in the weekday field means Saturday in Cloudflare's parser.
   if (fields[4] === 'L') fields[4] = 'SAT';
-  const job = new Cron(fields.join(' '), {
+  const job = new Cron(fields.map(expandWrappedRanges).join(' '), {
     mode: '5-part',
     timezone: 'UTC',
     alternativeWeekdays: true, // Workers use 1 = Sunday through 7 = Saturday.
@@ -155,22 +154,34 @@ function compileTrigger(cron) {
   return { cron, job };
 }
 
-const months = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
+const cronFields = [
+  { min: 0, max: 59 },
+  { min: 0, max: 23 },
+  { min: 1, max: 31 },
+  { min: 1, max: 12, names: 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ') },
+  { min: 1, max: 7, names: 'SUN MON TUE WED THU FRI SAT'.split(' ') },
+];
 
-/** @param {string} part One entry in the month field. */
-function expandWrappedMonths(part) {
-  const range = /^([a-z]{3}|\d+)-([a-z]{3}|\d+)(?:\/(\d+))?$/i.exec(part);
-  if (!range) return part;
-  const month = (value) => Number(value) || months.indexOf(value.toUpperCase()) + 1;
-  const start = month(range[1]);
-  const end = month(range[2]);
-  const step = Number(range[3] ?? 1);
-  // Leave ordinary ranges and invalid values to Croner's parser.
-  if (end < 1 || start <= end || start > 12 || step < 1 || step > 12) return part;
-  // Workers step through one continuous range. DEC-MAR/2 means December and February.
-  const values = [];
-  for (let i = start; i <= end + 12; i += step) values.push((i - 1) % 12 + 1);
-  return values.join(',');
+/** @param {string} field @param {number} index */
+function expandWrappedRanges(field, index) {
+  const { min, max, names = [] } = cronFields[index];
+  const width = max - min + 1;
+  const value = (token) => /^\d+$/.test(token) ? Number(token) : min + names.indexOf(token.toUpperCase());
+  return field.split(',').map((part) => {
+    const range = /^([a-z]{3}|\d+)-([a-z]{3}|\d+)(?:\/(\d+))?$/i.exec(part);
+    if (!range) return part;
+    const start = value(range[1]);
+    const end = value(range[2]);
+    const step = Number(range[3] ?? 1);
+    if (start <= end) return part; // Croner handles ordinary ranges.
+    if (end < min || start > max || step < 1 || step >= width) {
+      throw new Error(`[mieweb] invalid cron range: ${part}`);
+    }
+    // Workers step continuously across the boundary. 56-5/3 means 56,59,2,5.
+    const values = [];
+    for (let i = start; i <= end + width; i += step) values.push(i > max ? i - width : i);
+    return values.join(',');
+  }).join(',');
 }
 
 /** @typedef {ReturnType<typeof makeScheduledController>} NodeScheduledController */

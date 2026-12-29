@@ -22,7 +22,7 @@ services:
   # R2 → S3-compatible object storage.
   minio:
     # The upstream minio/minio image is no longer published. Pin the multi-arch
-    # Chainguard build. This non-root image has no mc, so the harness polls HTTP.
+    # Chainguard build. This non-root image has no mc, so infra:up and the harness poll HTTP.
     image: chainguard/minio@sha256:e8f093ed06f689c29bc6eb714971b0ccbf9134b564a8dea129df3d7acfad55ab
     command: server /tmp/data --console-address ":9001"
     environment:

@@ -65,6 +65,28 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Exercise the Windows npm.cmd entry point on PRs without publishing a second report.
+  windows-cli:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Compare types in a path with spaces and a shell metacharacter
+        run: |
+          $env:TEMP = Join-Path $env:RUNNER_TEMP 'Workers & adapters'
+          $env:TMP = $env:TEMP
+          New-Item -ItemType Directory -Path $env:TEMP -Force
+          pnpm check:cloudflare-upstream report.md
+          if (!(Test-Path report.md)) { throw 'No comparison report produced' }
+
   report:
     needs: compare
     if: >-

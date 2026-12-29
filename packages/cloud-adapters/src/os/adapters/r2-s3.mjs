@@ -2,7 +2,7 @@ import { objectBody } from '../../adapters/r2-body.mjs';
 
 /**
  * @typedef {object} S3PutOptions
- * @property {{ etagMatches: string } | { etagDoesNotMatch: '*' } | Headers} [onlyIf]
+ * @property {{ etagMatches: string, etagDoesNotMatch?: never } | { etagDoesNotMatch: '*', etagMatches?: never } | Headers} [onlyIf]
  * @property {{ contentType?: string, cacheControl?: string } | Headers} [httpMetadata]
  * @property {Record<string, string>} [customMetadata]
  * @property {ArrayBuffer | ArrayBufferView | string} [sha256]
@@ -207,15 +207,17 @@ export async function createS3Bucket(cfg) {
         if (invalidXml.test(key)) await deleteKey(key);
         else batchable.push(key);
       }
+      const failures = [];
       for (let offset = 0; offset < batchable.length; offset += 1000) {
         const Objects = batchable.slice(offset, offset + 1000).map((Key) => ({ Key }));
         const res = await client.send(
           new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } }),
         );
-        // S3 can return HTTP 200 with per-key failures. Keep the original keys and codes.
-        if (res.Errors?.length) {
-          throw new AggregateError(res.Errors, `S3 failed to delete ${res.Errors.length} object(s)`);
-        }
+        // A successful response may include per-key errors. Finish the remaining batches.
+        if (res.Errors?.length) failures.push(...res.Errors);
+      }
+      if (failures.length) {
+        throw new AggregateError(failures, `S3 failed to delete ${failures.length} object(s)`);
       }
     },
 
