@@ -17,7 +17,7 @@ TypeScript checks return values against Cloudflare and checks that drivers accep
 | R2 body · filesystem | `blob`, `bodyUsed`, `body`, `etag`, `httpEtag`, `json`, `key`, `size`, `text`, `uploaded`, `writeHttpMetadata` | `arrayBuffer` | `bytes`, `checksums`, `range`, `ssecKeyMd5`, `storageClass`, `version` | `customMetadata`, `httpMetadata` |
 | R2 body · S3 | `blob`, `bodyUsed`, `body`, `checksums`, `customMetadata`, `etag`, `httpEtag`, `httpMetadata`, `json`, `key`, `size`, `text`, `uploaded`, `writeHttpMetadata` | `arrayBuffer` | `bytes`, `range`, `ssecKeyMd5`, `storageClass`, `version` | — |
 | R2 put options · filesystem | `customMetadata` | `httpMetadata` | `md5`, `onlyIf`, `sha1`, `sha256`, `sha384`, `sha512`, `ssecKey`, `storageClass` | — |
-| R2 put options · S3 | `customMetadata`, `httpMetadata`, `onlyIf`, `sha256` | — | `md5`, `sha1`, `sha384`, `sha512`, `ssecKey`, `storageClass` | — |
+| R2 put options · S3 | `customMetadata`, `httpMetadata`, `sha256` | `onlyIf` | `md5`, `sha1`, `sha384`, `sha512`, `ssecKey`, `storageClass` | — |
 | R2 get options · filesystem | — | `range` | `onlyIf`, `ssecKey` | — |
 | R2 get options · S3 | — | `range` | `onlyIf`, `ssecKey` | — |
 | R2 list options · filesystem | `prefix` | — | `cursor`, `delimiter`, `limit`, `startAfter` | — |

@@ -1,6 +1,17 @@
 import { objectBody } from '../../adapters/r2-body.mjs';
 
 /**
+ * @typedef {object} S3PutOptions
+ * @property {{ etagMatches: string } | { etagDoesNotMatch: '*' } | Headers} [onlyIf]
+ * @property {{ contentType?: string, cacheControl?: string } | Headers} [httpMetadata]
+ * @property {Record<string, string>} [customMetadata]
+ * @property {ArrayBuffer | ArrayBufferView | string} [sha256]
+ */
+
+// XML 1.0 cannot encode these keys in a DeleteObjects request, even as entities.
+const invalidXml = /[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
+
+/**
  * R2 → S3-compatible object storage adapter (os.mieweb.org target).
  *
  * Targets one bucket on an S3 API (MinIO, SeaweedFS, AWS S3). Supports
@@ -90,6 +101,11 @@ export async function createS3Bucket(cfg) {
     };
   }
 
+  /** @param {string} Key */
+  async function deleteKey(Key) {
+    await client.send(new DeleteObjectCommand({ Bucket, Key }));
+  }
+
   return {
     /**
      * @param {string} key
@@ -98,7 +114,9 @@ export async function createS3Bucket(cfg) {
     async get(key, opts) {
       const Range = rangeHeader(opts?.range);
       try {
-        const res = await client.send(new GetObjectCommand({ Bucket, Key: key, Range }));
+        const res = await client.send(new GetObjectCommand({
+          Bucket, Key: key, Range, ChecksumMode: Range ? undefined : 'ENABLED',
+        }));
         const buf = await streamToBuffer(res.Body);
         return { ...toObject(key, buf.length, res), ...objectBody(buf) };
       } catch (err) {
@@ -110,7 +128,13 @@ export async function createS3Bucket(cfg) {
     /** @param {string} key */
     async head(key) {
       try {
-        const res = await client.send(new HeadObjectCommand({ Bucket, Key: key }));
+        const input = { Bucket, Key: key };
+        const res = await client.send(new HeadObjectCommand({ ...input, ChecksumMode: 'ENABLED' }))
+          .catch((err) => {
+            // Reading a KMS checksum can require privileges that metadata alone doesn't.
+            if (err?.$metadata?.httpStatusCode !== 403) throw err;
+            return client.send(new HeadObjectCommand(input));
+          });
         return toObject(key, Number(res.ContentLength ?? 0), res);
       } catch (err) {
         if (isNotFound(err)) return null;
@@ -121,9 +145,12 @@ export async function createS3Bucket(cfg) {
     /**
      * @param {string} key
      * @param {ArrayBuffer|ArrayBufferView|string|ReadableStream|Blob} value
-     * @param {Pick<R2PutOptions, 'onlyIf' | 'httpMetadata' | 'customMetadata' | 'sha256'>} [opts]
+     * @param {S3PutOptions} [opts]
      */
     async put(key, value, opts) {
+      for (const option of ['md5', 'sha1', 'sha384', 'sha512', 'ssecKey']) {
+        if (opts?.[option] !== undefined) throw new TypeError(`S3 put does not support ${option}`);
+      }
       const condition = putCondition(opts?.onlyIf);
       const metadata = opts?.httpMetadata;
       const info = {
@@ -137,41 +164,62 @@ export async function createS3Bucket(cfg) {
         ChecksumSHA256: sha256Header(opts?.sha256),
       };
       const buf = await toBuffer(value);
+      const command = new PutObjectCommand({ Bucket, Key: key, Body: buf, ...info, ...condition });
+      // An older optional SDK can silently drop unrecognized fields during serialization.
+      // Compare against the original protections before allowing any network request.
+      if (condition || info.ChecksumSHA256) {
+        const required = {
+          'if-match': condition?.IfMatch,
+          'if-none-match': condition?.IfNoneMatch,
+          'x-amz-checksum-sha256': info.ChecksumSHA256,
+        };
+        command.middlewareStack.add((next) => async (args) => {
+          const { headers } = /** @type {{ headers: Record<string, string> }} */ (args.request);
+          for (const [name, value] of Object.entries(required)) {
+            if (value !== undefined && headers[name] !== value) {
+              throw new Error(`S3 SDK did not preserve ${name}. Refusing to send PUT.`);
+            }
+          }
+          return next(args);
+        }, { step: 'finalizeRequest', priority: 'low', name: 'verifyPutHeaders' });
+      }
       try {
-        const res = await client.send(
-          new PutObjectCommand({ Bucket, Key: key, Body: buf, ...info, ...condition }),
-        );
+        const res = await client.send(command);
         return toObject(key, buf.length, { ...info, ETag: res.ETag });
       } catch (err) {
         // R2 returns null on a failed precondition. Propagate retryable 409 conflicts.
         if (condition && err?.$metadata?.httpStatusCode === 412) return null;
+        if (condition?.IfMatch && err?.name === 'NoSuchKey' && err.$metadata?.httpStatusCode === 404) {
+          return null;
+        }
         throw err;
       }
     },
 
     /** @param {string | string[]} keys */
     async delete(keys) {
-      if (typeof keys === 'string') {
-        await client.send(new DeleteObjectCommand({ Bucket, Key: keys }));
-        return;
-      }
+      if (typeof keys === 'string') return deleteKey(keys);
       if (!Array.isArray(keys) || keys.some((key) => typeof key !== 'string' || !key)) {
         throw new TypeError('Expected an array of object keys');
       }
-      for (let offset = 0; offset < keys.length; offset += 1000) {
-        const Objects = keys.slice(offset, offset + 1000).map((Key) => ({ Key }));
+      const batchable = [];
+      for (const key of keys) {
+        if (invalidXml.test(key)) await deleteKey(key);
+        else batchable.push(key);
+      }
+      for (let offset = 0; offset < batchable.length; offset += 1000) {
+        const Objects = batchable.slice(offset, offset + 1000).map((Key) => ({ Key }));
         const res = await client.send(
           new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } }),
         );
-        // S3 can return HTTP 200 with per-key failures. Reject so the caller
-        // keeps its deletion queue and can safely retry the entire batch.
+        // S3 can return HTTP 200 with per-key failures. Keep the original keys and codes.
         if (res.Errors?.length) {
-          throw new Error(`S3 failed to delete ${res.Errors.length} object(s)`);
+          throw new AggregateError(res.Errors, `S3 failed to delete ${res.Errors.length} object(s)`);
         }
       }
     },
 
-    /** @param {Pick<R2ListOptions, 'prefix' | 'limit' | 'cursor' | 'delimiter' | 'startAfter'>} [opts] */
+    /** @param {{ prefix?: string, limit?: number, cursor?: string, delimiter?: string, startAfter?: string }} [opts] */
     async list(opts) {
       const res = await client.send(
         new ListObjectsV2Command({
@@ -198,7 +246,7 @@ export async function createS3Bucket(cfg) {
 
 /**
  * Use an atomic S3 precondition. A separate HEAD before PUT would race other writers.
- * @param {R2Conditional | Headers | undefined} onlyIf
+ * @param {{ etagMatches?: string, etagDoesNotMatch?: string, uploadedBefore?: Date, uploadedAfter?: Date } | Headers | undefined} onlyIf
  */
 function putCondition(onlyIf) {
   if (!onlyIf) return;
@@ -220,7 +268,7 @@ function putCondition(onlyIf) {
 
 /**
  * R2 accepts a binary or hex digest. S3 expects base64.
- * @param {R2PutOptions['sha256']} value
+ * @param {S3PutOptions['sha256']} value
  */
 function sha256Header(value) {
   if (value === undefined) return;

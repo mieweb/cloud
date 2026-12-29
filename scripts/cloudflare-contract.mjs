@@ -1,6 +1,6 @@
 // Resolve the same fixture with either the installed Workers types or an isolated candidate.
 import { readFileSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 export function loadContract(typesRoot = 'node_modules/@cloudflare/workers-types') {
@@ -13,13 +13,19 @@ export function loadContract(typesRoot = 'node_modules/@cloudflare/workers-types
   // Explicitly replace the ambient package so the two versions cannot merge.
   options.types = options.types.filter((name) => name !== '@cloudflare/workers-types');
   const program = ts.createProgram([file, declarations], options);
-  if (!program.getSourceFile(declarations)) throw new Error('Missing Workers declarations');
+  if (!program.getSourceFile(declarations)) {
+    return { version, diagnostics: ['Missing @cloudflare/workers-types/index.d.ts'] };
+  }
   const diagnostics = [...errors, ...ts.getPreEmitDiagnostics(program)];
   if (diagnostics.length) {
+    // TypeScript uses forward slashes even on Windows. Keep the random install
+    // directory out of file locations and paths embedded in diagnostic messages.
+    const root = resolve(typesRoot).split(sep).join('/') + '/';
+    const display = (text) => text.replaceAll(root, '@cloudflare/workers-types/');
     const messages = diagnostics.map((d) => {
-      const message = 'TS' + d.code + ' ' + ts.flattenDiagnosticMessageText(d.messageText, ' ');
+      const message = 'TS' + d.code + ' ' + display(ts.flattenDiagnosticMessageText(d.messageText, ' '));
       if (!d.file || d.start === undefined) return message;
-      const path = d.file.fileName === declarations ? '@cloudflare/workers-types/index.d.ts'
+      const path = d.file.fileName.startsWith(root) ? display(d.file.fileName)
         : relative(process.cwd(), d.file.fileName);
       const { line, character } = d.file.getLineAndCharacterOfPosition(d.start);
       return path + ':' + (line + 1) + ':' + (character + 1) + ' ' + message;

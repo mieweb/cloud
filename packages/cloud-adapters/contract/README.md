@@ -1,6 +1,6 @@
 # Cloudflare compatibility by service
 
-**Start with writes.** A Worker can request a create-only write on the filesystem and overwrite an existing object. On S3, a Worker can supply a customer encryption key or SHA-1 checksum and receive success without those headers being sent. Until the drivers implement or explicitly reject those options, avoid relying on them.
+**Start with writes.** A Worker can request a create-only write on the filesystem and overwrite an existing object. The S3 driver enforces ETag preconditions and SHA-256, and rejects unsupported digest and customer encryption options before sending a PUT.
 
 The [public types](../../cloud/src/types.ts) mirror Cloudflare. The [type contract](cloudflare.ts) checks 20 public aliases against the installed Workers declarations, then compares concrete adapter types with those declarations. The [generated member map](type-map.md) lists differences by driver, including nested objects and selected option types. Several entries can describe one limitation. Optional and deprecated members appear too.
 
@@ -10,13 +10,13 @@ From the repository root, install with `pnpm install --frozen-lockfile`, then ru
 
 | Command | What it checks |
 | --- | --- |
-| `pnpm typecheck` | The public aliases still match Cloudflare, including queue payloads and handler types. |
+| `pnpm typecheck` | The public aliases match Cloudflare. The [S3 consumer](node-s3.mts) also compiles with only Node globals. |
 | `pnpm check:contracts` | The inferred adapter types still match the reviewed member map. CI fails on drift in either direction. |
 | `pnpm check:cloudflare-upstream` | Compare the locked Workers types with the latest release on npm. Add a file path to save the Markdown report. |
-| `pnpm --filter @mieweb/cloud-adapters test` | The normal suite runs each probe. Only an exact known deviation gets a TODO. A different failure breaks CI. |
+| `pnpm --filter @mieweb/cloud-adapters test` | Only an exact known deviation gets a TODO. The SQLite probe skips when its native binding is unavailable. Strict mode requires it. |
 | `pnpm check:contracts --strict` | Also runs the probes with every TODO exemption disabled. The current failures below produce exit code 1 and show actual versus expected values. |
 
-The probes use real Node drivers, temporary files, local databases, mocked time and the AWS SDK against a loopback HTTP responder. They require no credentials. They check the requests sent to S3 and the responses the adapter exposes. They do not establish that a deployed endpoint enforces conditions, or that a live Cloudflare account behaves identically under every compatibility flag. The [live adapter suite](../test/conformance.os.test.mjs) separately exercises available services and can skip absent ones.
+The probes use real Node drivers, temporary files, local databases, mocked time and the AWS SDK against a loopback HTTP responder. They require no credentials. They check the requests sent to S3 and the responses the adapter exposes. They do not establish that a deployed endpoint enforces conditions, or that a live Cloudflare account behaves identically under every compatibility flag. The [live adapter suite](../test/conformance.os.test.mjs) can skip absent services locally. The Docker CI job requires the [live MinIO assertions](../test-support/live-r2.mjs) to pass.
 
 ### Two regressions demonstrated on v0.8.0
 
@@ -36,8 +36,8 @@ The middle column records observed behavior from the probes. The last column lis
 | Service and Node drivers | Reproduced in the contract suite | Further checks from code review |
 | --- | --- | --- |
 | [R2 · filesystem](../src/adapters/r2-fs.mjs) | A second create-only write replaces the first value. | Verify concurrent writers, digest validation, array deletes, list pagination and metadata replay. The ETag depends only on length. |
-| [R2 · S3](../src/os/adapters/r2-s3.mjs) | The driver ignores SHA-1 and customer encryption keys. A missing key on `If-Match` throws `NoSuchKey` instead of returning `null`. HEAD omits checksum mode. | Check other digests, conditional reads, checksum retrieval on full GET with the oldest supported SDK, and per-key error details after partial deletion. Both R2 drivers lack multipart uploads and `bytes()`. |
-| [Scheduled Workers · both targets](../src/host.mjs) | A 06:15 callback delivered at 06:21 reports 06:20 for a five-minute schedule. | Check other cron extensions, replica duplication, retry behavior and shutdown with pending work. `noRetry()` is a no-op. |
+| [R2 · S3](../src/os/adapters/r2-s3.mjs) | The S3 driver returns `null` on a missing key for `If-Match`, rejects unsupported write protections, and requests checksums on HEAD and full GET. | Check conditional reads, range suffixes and metadata on paginated lists. Both R2 drivers lack multipart uploads and `bytes()`. |
+| [Scheduled Workers · both targets](../src/host.mjs) | A 06:15 callback delivered at 06:21 keeps its 06:15 deadline. Wrapped month ranges preserve their step across December. | Check other cron extensions, replica duplication, retry behavior and shutdown with pending work. `noRetry()` is a no-op. |
 | [D1 · SQLite](../src/adapters/d1-sqlite.mjs) and [libSQL](../src/os/adapters/d1-libsql.mjs) | Both omit the requested column names from `raw({ columnNames: true })`. | Test mixed read/write batches, reused bound statements, rollback and result metadata. Sessions and bookmarks are absent. |
 | [KV · memory](../src/adapters/kv-memory.mjs) and [Valkey](../src/os/adapters/kv-valkey.mjs) | Memory returns both keys for `limit: 1`, marks the list complete and provides no cursor. | Both drivers list by prefix only. Check binary and stream fidelity, multi-key reads, metadata and expiry across pages. |
 | [Queues · in-process](../src/adapters/queue-inproc.mjs) and [Valkey](../src/os/adapters/queue-valkey.mjs) | In-process delivery succeeds while `send()` returns no metrics response. | Check batch metadata, delays, attempt counts, consumer context and delivery after failure. Test identical delayed messages and a crash after Valkey removes a message. |
@@ -55,9 +55,9 @@ The [Cloudflare contract watch](../../../.github/workflows/cloudflare-contract.y
 
 The report shows changes to members and overloads on the types in the adapter map, selected related types, and each driver's compatibility results. A published release that breaks compilation of the fixture produces a diagnostic report. A broken baseline or failed download fails the job.
 
-Scheduled runs update [issue #40](https://github.com/mieweb/cloud/issues/40) when the findings change. The workflow looks for the marked report in an open issue from Actions or a repository owner, member or collaborator before considering closed issues. It creates an issue only if no tracker exists. Closing the issue acknowledges those findings. New findings reopen it. Version changes alone and empty reports leave the issue alone. Keep maintainer notes outside the generated section.
+Scheduled runs target [issue #40](https://github.com/mieweb/cloud/issues/40) by number. Only the marked report is replaced. If the issue or its markers are missing, the run fails. Closing the issue acknowledges the current findings. New findings reopen it. Version changes alone and empty reports leave the issue alone. Repositories without a configured issue reuse an Actions-created tracker with the expected title or create one if none exists.
 
-Pull requests that change the check get a read-only preview. Manual runs also preview by default. To publish a report manually, run the workflow on the default branch with `publish_issue` enabled. [Issue #39](https://github.com/mieweb/cloud/issues/39) tracks the separate monthly check for runtime behavior that declarations cannot show.
+Pull requests that change the check, root manifest, lockfile or reviewed map get a read-only preview. Manual runs also preview by default. To publish a report manually, run the workflow on the default branch with `publish_issue` enabled. [Issue #39](https://github.com/mieweb/cloud/issues/39) tracks the separate monthly check for runtime behavior that declarations cannot show.
 
 ## Updating the contract
 

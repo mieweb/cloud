@@ -102,22 +102,34 @@ export async function startLocalHost({ config }) {
     fetch: (/** @type {Request} */ request) => handler.fetch(request, env, ctx),
   });
 
-  for (const { cron, job } of jobs) {
-    job.schedule(() => {
-      // previousRuns is exclusive. Include an on-time tick and recover the actual
-      // matching boundary even if the event loop ran the callback late.
-      const [boundary] = job.previousRuns(1, new Date(Date.now() + 1));
-      const controller = makeScheduledController(cron, boundary.getTime());
-      return handler.scheduled(controller, env, makeExecutionContext());
-    });
-  }
+  const cancelTimers = jobs.map(({ cron, job }) => {
+    // Croner's recurring callback exposes the actual start time. Arm a one-shot
+    // for each match so even a delayed callback retains its original deadline.
+    let timer;
+    function arm() {
+      const deadline = job.nextRun();
+      if (!deadline) return;
+      timer = new Cron(deadline, {
+        timezone: 'UTC',
+        unref: true,
+        allowPast: true,
+        catch: (err) => console.error(`[mieweb] scheduled() failed for ${cron}`, err),
+      }, () => {
+        arm(); // Skip missed matches and let stop() cancel the next timer from inside the handler.
+        const controller = makeScheduledController(cron, deadline.getTime());
+        return handler.scheduled(controller, env, makeExecutionContext());
+      });
+    }
+    arm();
+    return () => timer?.stop();
+  });
 
   console.log(`[mieweb] local host listening on http://localhost:${port} (target=${config.target})`);
 
   return {
     port,
     stop() {
-      for (const { job } of jobs) job.stop();
+      for (const cancel of cancelTimers) cancel();
       server?.close?.();
     },
   };
@@ -130,6 +142,8 @@ function compileTrigger(cron) {
     throw new Error(`[mieweb] invalid cron trigger: ${cron}`);
   }
   const fields = cron.trim().split(/\s+/);
+  if (fields.length !== 5) throw new Error(`[mieweb] invalid cron trigger: ${cron}`);
+  fields[3] = fields[3].split(',').map(expandWrappedMonths).join(',');
   // A standalone L in the weekday field means Saturday in Cloudflare's parser.
   if (fields[4] === 'L') fields[4] = 'SAT';
   const job = new Cron(fields.join(' '), {
@@ -137,10 +151,26 @@ function compileTrigger(cron) {
     timezone: 'UTC',
     alternativeWeekdays: true, // Workers use 1 = Sunday through 7 = Saturday.
     sloppyRanges: true, // Allow a step from a starting value, e.g. 5/10.
-    unref: true,
-    catch: (err) => console.error(`[mieweb] scheduled() failed for ${cron}`, err),
   });
   return { cron, job };
+}
+
+const months = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
+
+/** @param {string} part One entry in the month field. */
+function expandWrappedMonths(part) {
+  const range = /^([a-z]{3}|\d+)-([a-z]{3}|\d+)(?:\/(\d+))?$/i.exec(part);
+  if (!range) return part;
+  const month = (value) => Number(value) || months.indexOf(value.toUpperCase()) + 1;
+  const start = month(range[1]);
+  const end = month(range[2]);
+  const step = Number(range[3] ?? 1);
+  // Leave ordinary ranges and invalid values to Croner's parser.
+  if (end < 1 || start <= end || start > 12 || step < 1 || step > 12) return part;
+  // Workers step through one continuous range. DEC-MAR/2 means December and February.
+  const values = [];
+  for (let i = start; i <= end + 12; i += step) values.push((i - 1) % 12 + 1);
+  return values.join(',');
 }
 
 /** @typedef {ReturnType<typeof makeScheduledController>} NodeScheduledController */

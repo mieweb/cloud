@@ -55,4 +55,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Run contract surfaces on local + docker (cf auto-skips)
-        run: node packages/test-app/harness/run.mjs --target all
+        run: node packages/test-app/harness/run.mjs --target all --strict-docker

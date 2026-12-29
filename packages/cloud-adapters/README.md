@@ -42,23 +42,31 @@ Use `@aws-sdk/client-s3` 3.700.0 or newer within v3 and an endpoint that enforce
 conditional writes and SHA-256 checksums. The S3 driver supports create-only
 `put` with `onlyIf: { etagDoesNotMatch: '*' }` and replacement with
 `onlyIf: { etagMatches: etag }`. HTTP 412 returns `null` for a
-conditional write. A missing key on `If-Match` can still throw HTTP 404.
-Conflicts (HTTP 409) and unsupported conditions throw. The driver accepts
-binary or hexadecimal SHA-256 digests and preserves `contentType` and `cacheControl`.
-Other digest fields and customer-provided encryption keys are currently ignored.
-The filesystem driver does not enforce conditional writes.
+conditional write, as does an explicit `NoSuchKey` response to `If-Match`.
+Missing buckets, unclassified 404s, conflicts (HTTP 409) and unsupported
+conditions throw. If the installed SDK drops a requested condition or SHA-256
+header during serialization, the driver stops the write before dispatch.
+
+The driver accepts binary or hexadecimal SHA-256 digests, preserves
+`contentType` and `cacheControl`, and requests stored checksums on HEAD and full
+GET. A 403 on HEAD triggers a metadata-only retry for objects whose checksums
+require extra permissions. The driver rejects PUT requests with MD5, SHA-1,
+SHA-384, SHA-512 or customer-provided encryption keys. The filesystem driver
+still ignores write conditions.
 
 `list` passes the opaque cursor from one page to the next. Keep the same prefix
-and continue while `truncated` is true. `delete` accepts a key or an array,
-splits arrays into requests of up to 1,000 keys, and rejects on any per-key
-failure. Some objects may already be gone when a batch fails.
+and continue while `truncated` is true. `delete` accepts a key or an array and
+batches up to 1,000 keys per request. Keys that XML cannot represent are
+deleted individually. On a partial batch failure, inspect `AggregateError.errors`
+for the S3 keys and error codes. Earlier deletions may have succeeded.
 
 ### Scheduled Workers
 
 On both Node targets, each five-field expression in `triggers.crons` runs in
 UTC. The handler receives the original expression in `controller.cron` and
-the latest matching time in epoch milliseconds in `controller.scheduledTime`.
-A callback delayed past a second match can report that later time.
+the timer's scheduled deadline in epoch milliseconds in `controller.scheduledTime`.
+A delayed callback keeps that deadline and resumes at the next future match.
+Month ranges can wrap across December. For example, `NOV-FEB/2` selects November and January.
 Weekdays run from 1 (Sunday) to 7 (Saturday). The host validates expressions
 at startup using Croner. Some Cloudflare extensions, including day-of-month
 offsets such as `L-3`, are unsupported.

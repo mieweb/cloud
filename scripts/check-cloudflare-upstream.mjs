@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { loadContract, memberStatuses } from './cloudflare-contract.mjs';
 
@@ -19,7 +20,7 @@ function signatures({ checker, source, drivers }) {
   }
   // Method signatures often refer to a named type without expanding its fields.
   for (const name of [
-    'ExportedHandler', 'D1Result', 'D1Meta', 'R2Conditional', 'R2HTTPMetadata', 'R2Checksums',
+    'ExportedHandler', 'D1Result', 'D1Meta', 'R2Range', 'R2Conditional', 'R2HTTPMetadata', 'R2Checksums',
     'KVNamespacePutOptions', 'QueueSendOptions', 'QueueSendBatchOptions', 'QueueRetryOptions',
     'DurableObjectListOptions', 'VectorizeQueryOptions', 'VectorizeVector',
   ]) {
@@ -28,6 +29,12 @@ function signatures({ checker, source, drivers }) {
   }
   const result = new Map();
   for (const [name, type] of references) {
+    // getProperties() only includes members shared by every union variant.
+    if (type.isUnion()) {
+      result.set(name, checker.typeToString(type, source,
+        ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.InTypeAlias));
+      continue;
+    }
     for (const member of type.getProperties()) {
       const info = checker.getTypeOfSymbolAtLocation(member, source);
       const optional = member.flags & ts.SymbolFlags.Optional ? 'optional ' : '';
@@ -35,12 +42,14 @@ function signatures({ checker, source, drivers }) {
         ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Readonly);
       const key = name + '.' + member.name;
       const modifiers = (readonly ? 'readonly ' : '') + optional;
-      const calls = info.getCallSignatures();
-      if (calls.length > 1) {
+      // Optional handlers include undefined, and their alias can hide a changed signature.
+      const calls = checker.getNonNullableType(info).getCallSignatures();
+      if (calls.length) {
         // Only list the affected overloads. A full KV method may span several screens.
         calls.forEach((call, index) => {
           const signature = checker.signatureToString(call, source, ts.TypeFormatFlags.NoTruncation);
-          result.set(key + ' (overload ' + (index + 1) + ')', modifiers + signature);
+          const suffix = calls.length > 1 ? ' (overload ' + (index + 1) + ')' : '';
+          result.set(key + suffix, modifiers + signature);
         });
       } else {
         result.set(key, modifiers + checker.typeToString(info, source, ts.TypeFormatFlags.NoTruncation));
@@ -102,7 +111,7 @@ export function compareContracts(pinned, latest, runUrl) {
   ].join('\n\n') + '\n';
 }
 
-if (import.meta.main) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [output, ...extra] = process.argv.slice(2);
   if (extra.length) throw new Error('Usage: pnpm check:cloudflare-upstream [report.md]');
   const pinned = loadContract();

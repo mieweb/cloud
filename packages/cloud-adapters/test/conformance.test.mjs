@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { hasSqlite } from '../test-support/sqlite.mjs';
 
 import {
   createMemoryKV,
@@ -25,15 +26,6 @@ import {
 
 function tmp(prefix) {
   return mkdtempSync(join(tmpdir(), prefix));
-}
-
-async function hasSqlite() {
-  try {
-    await import('better-sqlite3');
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function hasSqliteVec() {
@@ -89,7 +81,7 @@ test('Queue (inproc): send dispatches to the worker queue handler', async () => 
 
 // --- D1 contract ---------------------------------------------------------
 test('D1 (sqlite): prepare/bind/first/all/run + FTS5 bm25/snippet', async (t) => {
-  if (!(await hasSqlite())) return t.skip('better-sqlite3 not installed');
+  if (!(await hasSqlite())) return t.skip('better-sqlite3 unavailable');
   const dir = tmp('mwc-d1-');
   try {
     const db = await createSqliteD1(join(dir, 'd1.sqlite'));
@@ -120,7 +112,7 @@ test('D1 (sqlite): prepare/bind/first/all/run + FTS5 bm25/snippet', async (t) =>
 
 // --- Vectorize contract --------------------------------------------------
 test('Vectorize (sqlite-vec): upsert/query/filter/getByIds/deleteByIds', async (t) => {
-  if (!(await hasSqliteVec())) return t.skip('better-sqlite3/sqlite-vec not installed');
+  if (!(await hasSqliteVec())) return t.skip('better-sqlite3/sqlite-vec unavailable');
   const dir = tmp('mwc-vec-');
   try {
     const idx = await createSqliteVecIndex(join(dir, 'idx.sqlite'), { dim: 4 });

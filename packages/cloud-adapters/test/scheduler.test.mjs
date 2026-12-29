@@ -66,6 +66,25 @@ test('overlapping UTC triggers preserve their expressions and use Sunday=1 throu
   assert.deepEqual(calls.slice(2).sort(), [sunday, named].sort());
 });
 
+test('wrapped month ranges keep their step across December and preserve the original cron', async (t) => {
+  const tick = clock(t, '2026-10-01T00:00Z');
+  const winter = '0 0 1 NOV-FEB *';
+  const alternate = '0 0 1 nOv-fEb/2 *';
+  const mixed = '0 0 1 12-3/2,JUN *';
+  const calls = [];
+  t.mock.method(worker, 'scheduled', ({ cron, scheduledTime }) => {
+    calls.push([cron, new Date(scheduledTime).toISOString().slice(0, 7)]);
+  });
+  const host = await start([winter, alternate, mixed]);
+  t.after(() => host.stop());
+  // Include an off-season and a second November. Long waits exceed Node's maximum timeout.
+  for (let day = 0; day < 400; day++) tick(86_400_000);
+  const months = (expression) => calls.filter(([cron]) => cron === expression).map(([, month]) => month);
+  assert.deepEqual(months(winter), ['2026-11', '2026-12', '2027-01', '2027-02', '2027-11']);
+  assert.deepEqual(months(alternate), ['2026-11', '2027-01', '2027-11']);
+  assert.deepEqual(months(mixed), ['2026-12', '2027-02', '2027-06']);
+});
+
 test('synchronous throws and rejected promises do not stop simultaneous or later invocations', async (t) => {
   const tick = clock(t, '2026-11-27T17:59:59.999Z');
   const errors = t.mock.method(console, 'error', () => {});
@@ -90,7 +109,10 @@ test('synchronous throws and rejected promises do not stop simultaneous or later
 test('invalid triggers fail startup without scheduling earlier triggers', async (t) => {
   const tick = clock(t, '2026-11-29T00:00:00Z');
   const scheduled = t.mock.method(worker, 'scheduled');
-  for (const cron of ['* * * * * *', '0 0 * * 0', '60 * * * *', '@daily', '/5 * * * *']) {
+  for (const cron of [
+    '* * * * * *', '0 0 * * 0', '60 * * * *', '@daily', '/5 * * * *',
+    '0 0 * NOV-FEB/0 *', '0 0 * 11-2/13 *', '0 0 * 13-2 *', '0 0 * 11-0 *',
+  ]) {
     await assert.rejects(start(['* * * * *', cron]), /cron/i);
   }
   tick(60_000);

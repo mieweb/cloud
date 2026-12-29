@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,36 +55,37 @@ test('S3 If-Match on a missing key returns null', async (t) => {
   const { bucket, requests } = await s3(t, {
     status: 404, body: '<Error><Code>NoSuchKey</Code></Error>',
   });
-  const outcome = await bucket.put('missing', 'data', { onlyIf: { etagMatches: 'v1' } })
-    .catch((err) => ({ error: err.name, status: err.$metadata?.httpStatusCode }));
+  const outcome = await bucket.put('missing', 'data', { onlyIf: { etagMatches: 'v1' } });
+  assert.equal(outcome, null);
   assert.equal(requests.length, 1);
   assert.equal(requests[0].method, 'PUT');
   assert.equal(requests[0].headers['if-match'], '"v1"');
-  checkContract(t, outcome, null, { error: 'NoSuchKey', status: 404 });
 });
 
-for (const [label, options, header] of [
-  ['SHA-1 digest', { sha1: '0'.repeat(40) }, 'x-amz-checksum-sha1'],
-  ['customer encryption key', { ssecKey: new ArrayBuffer(32) }, 'x-amz-server-side-encryption-customer-key'],
+for (const [name, value] of [
+  ['md5', '0'.repeat(32)],
+  ['sha1', '0'.repeat(40)],
+  ['sha384', '0'.repeat(96)],
+  ['sha512', '0'.repeat(128)],
+  ['ssecKey', new ArrayBuffer(32)],
 ]) {
-  test(`S3 rejects an unsupported ${label} before writing`, async (t) => {
-    const { bucket, requests } = await s3(t, {});
-    const outcome = await bucket.put('job', 'data', options)
-      .then((object) => ({ written: object.size }), (err) => ({ error: err.name }));
-    const sent = requests.map(({ method, body, headers }) => [method, body, header in headers]);
-    checkContract(t, { outcome, sent },
-      { outcome: { error: 'TypeError' }, sent: [] },
-      { outcome: { written: 4 }, sent: [['PUT', 'data', false]] });
+  test(`S3 rejects unsupported ${name} before writing`, async (t) => {
+    const { bucket, requests } = await s3(t);
+    await assert.rejects(bucket.put('job', 'data', { [name]: value }), TypeError);
+    assert.equal(requests.length, 0);
   });
 }
 
-test('S3 head requests the stored SHA-256 checksum', async (t) => {
-  const digest = Buffer.alloc(32, 1);
-  const { bucket, requests } = await s3(t, ({ headers }) => ({
+test('S3 head and full get request the stored SHA-256 checksum', async (t) => {
+  const digest = createHash('sha256').update('data').digest();
+  const { bucket, requests } = await s3(t, ({ method, headers }) => ({
     headers: headers['x-amz-checksum-mode'] === 'ENABLED'
       ? { 'x-amz-checksum-sha256': digest.toString('base64') } : {},
+    body: method === 'GET' ? 'data' : undefined,
   }));
-  const object = await bucket.head('job');
-  assert.deepEqual(requests.map((req) => req.method), ['HEAD']);
-  checkContract(t, object.checksums.toJSON(), { sha256: digest.toString('hex') }, {});
+  for (const object of [await bucket.head('job'), await bucket.get('job')]) {
+    assert.deepEqual(object.checksums.toJSON(), { sha256: digest.toString('hex') });
+    assert.deepEqual(Buffer.from(object.checksums.sha256), digest);
+  }
+  assert.deepEqual(requests.map((req) => req.method), ['HEAD', 'GET']);
 });

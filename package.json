@@ -10,7 +10,7 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p packages/cloud-adapters/contract/tsconfig.node.json",
     "test": "pnpm -r --if-present test",
     "mieweb": "mieweb",
     "changeset": "changeset",

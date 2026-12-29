@@ -13,6 +13,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/cloudflare-contract.yml
+      - package.json
+      - pnpm-lock.yaml
+      - packages/cloud-adapters/contract/type-map.md
       - scripts/*cloudflare*.mjs
       - packages/cloud-adapters/contract/cloudflare.ts
 

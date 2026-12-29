@@ -26,8 +26,9 @@ pnpm --filter @mieweb/test-app check:cf        # Cloudflare via `wrangler dev` (
 pnpm --filter @mieweb/test-app check:all       # all available targets
 ```
 
-Flags: `--keep-infra` (leave the docker stack up), `--strict-cf` (fail instead
-of skip when wrangler can't run).
+Use `--keep-infra` to leave the Docker stack up. The Docker target runs the live
+R2 assertions against MinIO before starting the Worker. CI passes `--strict-docker`
+so unavailable Docker services fail the job. Use `--strict-cf` to require Wrangler.
 
 ## How a surface "skips"
 

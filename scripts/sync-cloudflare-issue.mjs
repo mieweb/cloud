@@ -1,15 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 const start = '<!-- mieweb:cloudflare-contract:start -->';
 const end = '<!-- mieweb:cloudflare-contract:end -->';
 const title = 'Review upstream changes to the Cloudflare Workers contract';
-
-function isTracker(item) {
-  // A maintainer can seed the tracker before the first scheduled run. Its title can change.
-  const trusted = item.user?.login === 'github-actions[bot]' ||
-    ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(item.author_association);
-  return !item.pull_request && trusted && (item.body?.includes(start) || item.body?.includes(end));
-}
+// Scope manually created trackers to their repository, including when running the CLI directly.
+const configuredIssues = new Map([['mieweb/cloud', 40]]);
 
 // Compare only the findings so updated versions and run links do not churn the issue.
 // Without a delimiter, compare the entire report.
@@ -43,27 +39,39 @@ export async function syncCloudflareIssue(markdown, env = process.env, request =
     return response;
   }
 
-  // Prefer an open tracker even if a newer closed one is on an earlier page.
-  const section = [start, report, end].join('\n');
-  let issue;
-  for (let page = 1; ; page++) {
-    const response = await api('GET', `?state=all&per_page=100&page=${page}`);
-    const trackers = (await response.json()).filter(isTracker);
-    const open = trackers.find((item) => item.state === 'open');
-    if (open) {
-      issue = open;
-      break;
+  async function findTracker() {
+    // A copied report (even from a maintainer) must never redirect a write.
+    const number = configuredIssues.get(GITHUB_REPOSITORY.toLowerCase());
+    if (number) {
+      const response = await api('GET', `/${number}`);
+      const issue = await response.json();
+      if (issue.pull_request || issue.number !== number) {
+        throw new Error(`Expected tracking issue #${number}`);
+      }
+      return issue;
     }
-    issue ??= trackers[0];
-    if (!response.headers.get('link')?.includes('rel="next"')) break;
+
+    // Repositories without a configured tracker can adopt only one created by this bot.
+    let closed;
+    for (let page = 1; ; page++) {
+      const response = await api('GET', `?state=all&per_page=100&page=${page}`);
+      for (const item of await response.json()) {
+        if (item.pull_request || item.user?.login !== 'github-actions[bot]' || item.title !== title) continue;
+        if (item.state === 'open') return item;
+        closed ??= item;
+      }
+      if (!response.headers.get('link')?.includes('rel="next"')) return closed;
+    }
   }
 
+  const section = [start, report, end].join('\n');
+  const issue = await findTracker();
   if (!issue) {
     const created = await api('POST', '', { title, body: section });
     return `Opened issue #${(await created.json()).number}.`;
   }
-  const from = issue.body.indexOf(start);
-  const to = issue.body.indexOf(end);
+  const from = issue.body?.indexOf(start) ?? -1;
+  const to = issue.body?.indexOf(end) ?? -1;
   if (from < 0 || to < from || from !== issue.body.lastIndexOf(start) || to !== issue.body.lastIndexOf(end)) {
     throw new Error(`Check the contract markers on issue #${issue.number} before updating`);
   }
@@ -74,7 +82,7 @@ export async function syncCloudflareIssue(markdown, env = process.env, request =
   return `Updated issue #${issue.number}.`;
 }
 
-if (import.meta.main) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length !== 3) throw new Error('Usage: node scripts/sync-cloudflare-issue.mjs report.md');
   console.log(await syncCloudflareIssue(readFileSync(process.argv[2], 'utf8')));
 }

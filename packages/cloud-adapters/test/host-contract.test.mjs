@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkContract } from '../test-support/contract.mjs';
 import { startLocalHost } from '../src/host.mjs';
 
 const worker = { scheduled() {}, fetch: () => new Response('ok') };
@@ -49,16 +48,14 @@ test('Two triggers dispatch 288 five-minute jobs and one daily job at 06:17 UTC'
   assert.deepEqual(calls, expected.sort((a, b) => a[1] - b[1]));
 });
 
-test('scheduledTime when a late cron callback crosses the next matching minute', async (t) => {
+test('a late callback keeps its armed deadline and resumes at the next future match', async (t) => {
   const { calls } = await observe(t, Date.parse('2026-11-27T06:14Z'), [maintenance]);
   t.mock.timers.tick(7 * minute); // The 06:15 timer runs at 06:21, past the 06:20 match.
-
-  assert.equal(calls.length, 1);
-  const [[cron, scheduledTime, invokedAt]] = calls;
-  assert.equal(cron, maintenance);
-  assert.equal(invokedAt, Date.parse('2026-11-27T06:21Z'));
-  checkContract(t, new Date(scheduledTime).toISOString(),
-    '2026-11-27T06:15:00.000Z', '2026-11-27T06:20:00.000Z');
+  t.mock.timers.tick(4 * minute);
+  assert.deepEqual(calls, [
+    [maintenance, Date.parse('2026-11-27T06:15Z'), Date.parse('2026-11-27T06:21Z')],
+    [maintenance, Date.parse('2026-11-27T06:25Z'), Date.parse('2026-11-27T06:25Z')],
+  ]);
 });
 
 test('Node explicitly rejects an unimplemented container binding', async (t) => {

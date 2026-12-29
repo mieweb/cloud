@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { checkContract } from '../test-support/contract.mjs';
+import { checkContract, strictContract } from '../test-support/contract.mjs';
+import { hasSqlite } from '../test-support/sqlite.mjs';
 import { createAiBackend } from '../src/adapters/ai-multi.mjs';
 import { createInprocNamespace } from '../src/adapters/durable-inproc.mjs';
 import { createLibsqlVecIndex } from '../src/os/adapters/vectorize-libsql.mjs';
@@ -19,6 +20,9 @@ for (const [driver, open] of [
   ['libsql', (file) => createLibsqlD1({ url: pathToFileURL(file).href })],
 ]) {
   test(`D1 (${driver}) raw({ columnNames: true }) header row`, async (t) => {
+    if (driver === 'sqlite' && !strictContract && !(await hasSqlite())) {
+      return t.skip('better-sqlite3 unavailable');
+    }
     const dir = await mkdtemp(join(tmpdir(), 'd1-contract-'));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const db = await open(join(dir, 'test.sqlite'));
