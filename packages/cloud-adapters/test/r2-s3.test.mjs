@@ -1,40 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
 import test from 'node:test';
 
-import { createS3Bucket } from '../src/os/adapters/r2-s3.mjs';
-
-// Exercise the SDK's serialization too. For example, passing an array as the
-// Key of DeleteObject can produce a successful DELETE for a single wrong key.
-async function s3(t, ...replies) {
-  const requests = [];
-  const server = createServer(async (req, res) => {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    requests.push({
-      method: req.method,
-      url: new URL(req.url, 'http://localhost'),
-      headers: req.headers,
-      body: Buffer.concat(chunks).toString(),
-    });
-    const { status = 200, headers, body } = replies.shift() ?? { status: 400 };
-    res.writeHead(status, { 'content-type': 'application/xml', ...headers });
-    res.end(body);
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => server.close());
-  const bucket = await createS3Bucket({
-    endpoint: `http://127.0.0.1:${server.address().port}`,
-    bucket: 'test',
-    accessKeyId: 'test',
-    secretAccessKey: 'test',
-    createIfMissing: false,
-  });
-  return { bucket, requests };
-}
+import { s3 } from '../test-support/s3.mjs';
 
 test('conditional put sends the checksum and only maps failed preconditions to null', async (t) => {
   const precondition = { status: 412, body: '<Error><Code>PreconditionFailed</Code></Error>' };

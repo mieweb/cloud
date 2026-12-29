@@ -14,7 +14,6 @@ import { matchesFilter } from '../../adapters/meta-filter.mjs';
  * `libsql_vector_idx` ANN index can be added later behind the same contract.)
  *
  * @param {{ url: string, authToken?: string, dim?: number, table?: string }} cfg
- * @returns {Promise<import('../../index.mjs').LocalVectorIndex>}
  */
 export async function createLibsqlVecIndex(cfg) {
   const { createClient } = await loadLibsql();

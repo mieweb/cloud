@@ -107,7 +107,7 @@ export async function startLocalHost({ config }) {
       // previousRuns is exclusive. Include an on-time tick and recover the actual
       // matching boundary even if the event loop ran the callback late.
       const [boundary] = job.previousRuns(1, new Date(Date.now() + 1));
-      const controller = { type: 'scheduled', cron, scheduledTime: boundary.getTime(), noRetry() {} };
+      const controller = makeScheduledController(cron, boundary.getTime());
       return handler.scheduled(controller, env, makeExecutionContext());
     });
   }
@@ -141,6 +141,14 @@ function compileTrigger(cron) {
     catch: (err) => console.error(`[mieweb] scheduled() failed for ${cron}`, err),
   });
   return { cron, job };
+}
+
+/** @typedef {ReturnType<typeof makeScheduledController>} NodeScheduledController */
+/** @typedef {ReturnType<typeof makeExecutionContext>} NodeExecutionContext */
+
+/** @param {string} cron @param {number} scheduledTime */
+function makeScheduledController(cron, scheduledTime) {
+  return { type: 'scheduled', cron, scheduledTime, noRetry() {} };
 }
 
 /** Minimal ExecutionContext: runs waitUntil work but doesn't block responses. */

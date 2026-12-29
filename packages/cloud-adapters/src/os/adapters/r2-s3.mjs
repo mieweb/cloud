@@ -1,3 +1,5 @@
+import { objectBody } from '../../adapters/r2-body.mjs';
+
 /**
  * R2 → S3-compatible object storage adapter (os.mieweb.org target).
  *
@@ -12,7 +14,6 @@
  *   accessKeyId?: string, secretAccessKey?: string,
  *   forcePathStyle?: boolean, createIfMissing?: boolean
  * }} cfg
- * @returns {Promise<import('../../index.mjs').LocalBucket>}
  */
 export async function createS3Bucket(cfg) {
   const s3 = await loadS3();
@@ -59,9 +60,8 @@ export async function createS3Bucket(cfg) {
    * @param {string} key
    * @param {number} size
    * @param {{ ContentType?: string, CacheControl?: string, Metadata?: Record<string, string>, ETag?: string, LastModified?: Date, ChecksumSHA256?: string }} info
-   * @param {Buffer} [buf] Only get() needs a body. Keep head and list independent of object size.
    */
-  function toObject(key, size, info, buf) {
+  function toObject(key, size, info) {
     const etag = info.ETag ?? `"${size.toString(16)}"`;
     const httpMetadata = {};
     if (info.ContentType) httpMetadata.contentType = info.ContentType;
@@ -70,7 +70,7 @@ export async function createS3Bucket(cfg) {
     const digest = info.ChecksumSHA256 && !info.ChecksumSHA256.includes('-')
       ? Buffer.from(info.ChecksumSHA256, 'base64')
       : undefined;
-    const base = {
+    return {
       key,
       size,
       etag,
@@ -88,24 +88,6 @@ export async function createS3Bucket(cfg) {
         if (info.CacheControl) headers.set('cache-control', info.CacheControl);
       },
     };
-    if (!buf) return base;
-    return {
-      ...base,
-      body: bufferToReadableStream(buf),
-      bodyUsed: false,
-      async arrayBuffer() {
-        return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-      },
-      async text() {
-        return buf.toString('utf8');
-      },
-      async json() {
-        return JSON.parse(buf.toString('utf8'));
-      },
-      async blob() {
-        return new Blob([buf]);
-      },
-    };
   }
 
   return {
@@ -118,7 +100,7 @@ export async function createS3Bucket(cfg) {
       try {
         const res = await client.send(new GetObjectCommand({ Bucket, Key: key, Range }));
         const buf = await streamToBuffer(res.Body);
-        return toObject(key, buf.length, res, buf);
+        return { ...toObject(key, buf.length, res), ...objectBody(buf) };
       } catch (err) {
         if (isNotFound(err)) return null;
         throw err;
@@ -139,7 +121,7 @@ export async function createS3Bucket(cfg) {
     /**
      * @param {string} key
      * @param {ArrayBuffer|ArrayBufferView|string|ReadableStream|Blob} value
-     * @param {R2PutOptions} [opts]
+     * @param {Pick<R2PutOptions, 'onlyIf' | 'httpMetadata' | 'customMetadata' | 'sha256'>} [opts]
      */
     async put(key, value, opts) {
       const condition = putCondition(opts?.onlyIf);
@@ -189,7 +171,7 @@ export async function createS3Bucket(cfg) {
       }
     },
 
-    /** @param {R2ListOptions} [opts] */
+    /** @param {Pick<R2ListOptions, 'prefix' | 'limit' | 'cursor' | 'delimiter' | 'startAfter'>} [opts] */
     async list(opts) {
       const res = await client.send(
         new ListObjectsV2Command({
@@ -266,16 +248,6 @@ function rangeHeader(range) {
 function isNotFound(err) {
   const code = err?.$metadata?.httpStatusCode;
   return code === 404 || err?.name === 'NoSuchKey' || err?.name === 'NotFound';
-}
-
-/** @param {Buffer} buf */
-function bufferToReadableStream(buf) {
-  return new ReadableStream({
-    start(controller) {
-      controller.enqueue(new Uint8Array(buf));
-      controller.close();
-    },
-  });
 }
 
 /** Read an AWS SDK v3 stream / web stream / Node Readable fully into a Buffer. */

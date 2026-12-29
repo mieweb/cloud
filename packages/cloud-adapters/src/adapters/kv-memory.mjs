@@ -6,8 +6,6 @@
  * strings (matching KV's default). This is process-local and non-persistent —
  * exactly the semantics a read-through cache (the app's only KV use) expects
  * in local dev. Swap for Redis by implementing the same shape.
- *
- * @returns {import('../index.mjs').LocalKV}
  */
 export function createMemoryKV() {
   /** @type {Map<string, { value: string, expiresAt: number|null, metadata: unknown }>} */

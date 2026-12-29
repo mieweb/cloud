@@ -14,8 +14,9 @@ rarely import it directly.
 
 Importing `./os` registers its drivers into the shared registry
 (`registerDriver(name, factory)`), so `createCloudEnv` dispatches by the
-`driver` field in `mieweb.jsonc` with no core changes. Surfaces a target can't
-provide throw an explicit `UnsupportedBindingError` rather than failing quietly.
+`driver` field in `mieweb.jsonc` with no core changes. Support varies by method and option. See the
+[service gap map](https://github.com/mieweb/cloud/tree/main/packages/cloud-adapters/contract)
+for verified differences and the checks to run before changing targets.
 
 ## Backend SDKs are optional peers
 
@@ -40,9 +41,12 @@ into the app's `mieweb.jsonc`, then `mieweb --target mieweb dev`.
 Use `@aws-sdk/client-s3` 3.700.0 or newer within v3 and an endpoint that enforces
 conditional writes and SHA-256 checksums. The S3 driver supports create-only
 `put` with `onlyIf: { etagDoesNotMatch: '*' }` and replacement with
-`onlyIf: { etagMatches: etag }`. A failed precondition returns `null`.
+`onlyIf: { etagMatches: etag }`. HTTP 412 returns `null` for a
+conditional write. A missing key on `If-Match` can still throw HTTP 404.
 Conflicts (HTTP 409) and unsupported conditions throw. The driver accepts
 binary or hexadecimal SHA-256 digests and preserves `contentType` and `cacheControl`.
+Other digest fields and customer-provided encryption keys are currently ignored.
+The filesystem driver does not enforce conditional writes.
 
 `list` passes the opaque cursor from one page to the next. Keep the same prefix
 and continue while `truncated` is true. `delete` accepts a key or an array,
@@ -53,7 +57,8 @@ failure. Some objects may already be gone when a batch fails.
 
 On both Node targets, each five-field expression in `triggers.crons` runs in
 UTC. The handler receives the original expression in `controller.cron` and
-the matching time in epoch milliseconds in `controller.scheduledTime`.
+the latest matching time in epoch milliseconds in `controller.scheduledTime`.
+A callback delayed past a second match can report that later time.
 Weekdays run from 1 (Sunday) to 7 (Saturday). The host validates expressions
 at startup using Croner. Some Cloudflare extensions, including day-of-month
 offsets such as `L-3`, are unsupported.

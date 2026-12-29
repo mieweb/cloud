@@ -16,6 +16,7 @@
     "changeset": "changeset",
     "version-packages": "changeset version",
     "release": "changeset publish",
+    "check:contracts": "node scripts/check-cloudflare-contract.mjs",
     "check:packs": "node scripts/check-packs.mjs",
     "check:cli-install": "node scripts/check-cli-install.mjs"
   },

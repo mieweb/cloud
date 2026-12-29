@@ -18,7 +18,6 @@ import { makeRedis } from './kv-valkey.mjs';
  * @param {() => import('../../index.mjs').QueueConsumer|undefined} getConsumer
  * @param {() => unknown} getEnv
  * @param {{ url?: string, host?: string, port?: number, namespace?: string, batchSize?: number, pollMs?: number }} cfg
- * @returns {Promise<import('../../index.mjs').LocalQueue & { _start: () => void, _stop: () => void, _close: () => Promise<void> }>}
  */
 export async function createValkeyQueue(queueName, getConsumer, getEnv, cfg) {
   const client = await makeRedis(cfg);
@@ -77,16 +76,7 @@ export async function createValkeyQueue(queueName, getConsumer, getEnv, cfg) {
         );
       });
 
-      const batch = {
-        queue: queueName,
-        messages,
-        ackAll() {
-          for (const m of messages) m.ack();
-        },
-        retryAll() {
-          for (const m of messages) m.retry();
-        },
-      };
+      const batch = makeBatch(queueName, messages);
 
       try {
         await consumer(batch, getEnv());
@@ -144,6 +134,24 @@ export async function createValkeyQueue(queueName, getConsumer, getEnv, cfg) {
     },
   };
 }
+
+/** @typedef {ReturnType<typeof makeBatch>} ValkeyBatch */
+
+/** @param {string} queueName @param {ValkeyMessage[]} messages */
+function makeBatch(queueName, messages) {
+  return {
+    queue: queueName,
+    messages,
+    ackAll() {
+      for (const m of messages) m.ack();
+    },
+    retryAll() {
+      for (const m of messages) m.retry();
+    },
+  };
+}
+
+/** @typedef {ReturnType<typeof makeMessage>} ValkeyMessage */
 
 /**
  * @param {string} id

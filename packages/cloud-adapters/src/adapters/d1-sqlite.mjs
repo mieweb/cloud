@@ -13,7 +13,6 @@ import { dirname } from 'node:path';
  * standard better-sqlite3 build, so the FTS5 migrations apply unchanged.
  *
  * @param {string} filePath path to the .sqlite file (created if missing)
- * @returns {Promise<import('../index.mjs').LocalD1>}
  */
 export async function createSqliteD1(filePath) {
   const Database = await loadBetterSqlite();

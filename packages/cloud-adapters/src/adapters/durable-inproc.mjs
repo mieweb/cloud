@@ -20,7 +20,6 @@
  * @param {string} className the DO class name (for diagnostics)
  * @param {() => (new (state: any, env: any) => any)} getClass late-bound class accessor
  * @param {() => unknown} getEnv late-bound Env accessor
- * @returns {import('../index.mjs').LocalDurableNamespace}
  */
 export function createInprocNamespace(className, getClass, getEnv) {
   /** @type {Map<string, any>} */
@@ -86,6 +85,8 @@ export function createInprocNamespace(className, getClass, getEnv) {
     },
   };
 }
+
+/** @typedef {ReturnType<typeof createState>} InprocState */
 
 /**
  * Build a DurableObjectState-compatible shim.

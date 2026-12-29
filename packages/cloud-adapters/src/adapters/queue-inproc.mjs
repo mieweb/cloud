@@ -16,7 +16,6 @@
  * @param {() => import('../index.mjs').QueueConsumer|undefined} getConsumer
  *   late-bound accessor for the worker's queue handler (wired by the host)
  * @param {() => unknown} getEnv late-bound accessor for the built Env
- * @returns {import('../index.mjs').LocalQueue}
  */
 export function createInprocQueue(queueName, getConsumer, getEnv) {
   let seq = 0;
@@ -35,14 +34,7 @@ export function createInprocQueue(queueName, getConsumer, getEnv) {
         console.warn(`[mieweb] no queue consumer wired for "${queueName}"`);
         return;
       }
-      const batch = {
-        queue: queueName,
-        messages: [message],
-        ackAll() {},
-        retryAll() {
-          message.retry();
-        },
-      };
+      const batch = makeBatch(queueName, message);
       Promise.resolve(consumer(batch, getEnv())).catch((err) =>
         console.error(`[mieweb] queue "${queueName}" handler threw`, err),
       );
@@ -65,6 +57,22 @@ export function createInprocQueue(queueName, getConsumer, getEnv) {
     },
   };
 }
+
+/** @typedef {ReturnType<typeof makeBatch>} InprocBatch */
+
+/** @param {string} queueName @param {InprocMessage} message */
+function makeBatch(queueName, message) {
+  return {
+    queue: queueName,
+    messages: [message],
+    ackAll() {},
+    retryAll() {
+      message.retry();
+    },
+  };
+}
+
+/** @typedef {ReturnType<typeof makeMessage>} InprocMessage */
 
 /**
  * @param {string} id
