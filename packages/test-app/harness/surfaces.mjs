@@ -64,10 +64,16 @@ export async function runSurfaceChecks(baseUrl, log = () => {}) {
 
   // --- KV ----------------------------------------------------------------
   await required('kv', async () => {
-    const put = await req('PUT', '/kv', { key: 'greeting', value: 'hello-kv' });
+    const metadata = { language: 'en' };
+    const put = await req('PUT', '/kv', { key: 'greeting', value: 'hello-kv', metadata });
     assert.equal(put.status, 200);
     const got = await req('GET', '/kv?key=greeting');
     assert.equal(got.data.value, 'hello-kv', 'kv roundtrip');
+    const bulk = await req('GET', '/kv?key=greeting&key=missing');
+    assert.equal(bulk.status, 200);
+    assert.equal(bulk.data.entries.greeting.value, 'hello-kv');
+    assert.deepEqual(bulk.data.entries.greeting.metadata, metadata);
+    assert.equal(bulk.data.entries.missing, null, 'KV must include a null entry for a missing key');
   });
 
   // --- D1 ----------------------------------------------------------------
@@ -87,6 +93,14 @@ export async function runSurfaceChecks(baseUrl, log = () => {}) {
     assert.equal(put.status, 200);
     const got = await req('GET', '/r2?key=note.txt');
     assert.equal(got.data.value, 'r2-works', 'r2 roundtrip');
+    const custom = await req('GET', '/r2?key=note.txt&include=customMetadata');
+    assert.equal(custom.status, 200);
+    assert.equal(custom.data.customMetadata.source, 'test-app');
+    assert.equal(custom.data.httpMetadata?.contentType, undefined);
+    const http = await req('GET', '/r2?key=note.txt&include=httpMetadata');
+    assert.equal(http.status, 200);
+    assert.equal(http.data.httpMetadata.contentType, 'text/plain');
+    assert.equal(http.data.customMetadata?.source, undefined);
   });
 
   // --- Queue (async: producer → consumer writes back to KV) --------------

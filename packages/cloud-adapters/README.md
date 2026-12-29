@@ -36,6 +36,39 @@ pnpm add -D @libsql/client @aws-sdk/client-s3 ioredis
 Copy the `targets.mieweb` block from [`mieweb.sample.jsonc`](./mieweb.sample.jsonc)
 into the app's `mieweb.jsonc`, then `mieweb --target mieweb dev`.
 
+### Reading several KV keys
+
+Memory and Valkey accept 1–100 keys for text or JSON reads. Both `get(keys)`
+and `getWithMetadata(keys)` return a map with a `null` entry for each missing key.
+A stored JSON `null` still has a record in a metadata read. Check the entry
+before accessing its fields.
+
+```js
+const entries = await env.CACHE.getWithMetadata(['first', 'second'], 'json');
+for (const [key, entry] of entries) {
+  if (entry === null) continue;
+  console.log(key, entry.value, entry.metadata);
+}
+```
+
+The drivers limit bulk reads to 25 MiB of stored values. They do not emulate
+Cloudflare's edge cache. A single-key metadata miss still returns an object
+with `value: null` and `metadata: null`.
+
+### Listing R2 metadata
+
+On both filesystem and S3 buckets, request the metadata groups you need with
+`list({ include: ['httpMetadata', 'customMetadata'] })`. Unrequested groups
+are empty. **Filesystem callers that previously relied on implicit metadata
+must now specify `include`.** The filesystem driver supports prefix filtering
+and returns a single page.
+
+S3 listings with metadata require `s3:GetObject` permission for a HEAD request
+per listed key, with up to eight requests in flight. A plain list needs no
+extra requests. If an object disappears or its ETag changes before HEAD, the
+driver skips it and preserves the page cursor. Follow `truncated` even on a
+short or empty page.
+
 ### S3-backed R2 buckets
 
 Use `@aws-sdk/client-s3` 3.700.0 or newer within v3 and an endpoint that enforces

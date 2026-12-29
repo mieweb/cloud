@@ -12,8 +12,8 @@ importers:
         specifier: ^2.27.0
         version: 2.31.0(@types/node@22.19.20)
       '@cloudflare/workers-types':
-        specifier: ^4.20240620.0
-        version: 4.20260607.1
+        specifier: 5.20261225.1
+        version: 5.20261225.1
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.20
@@ -278,8 +278,8 @@ packages:
   '@changesets/write@0.4.0':
     resolution: {integrity: sha512-CdTLvIOPiCNuH71pyDu3rA+Q0n65cmAbXnwWH84rKGiFumFzkmHNT8KHTMEchcxN+Kl8I54xGUhJ7l3E7X396Q==}
 
-  '@cloudflare/workers-types@4.20260607.1':
-    resolution: {integrity: sha512-TSiusluJ8+5esTMYwxGFuT1SNU/PRzPmt9VMsmAlzjIK0mhc24Zsc1bbGEVH5qyMZ8hrdRtrAPdt2+T8Vph2+Q==}
+  '@cloudflare/workers-types@5.20261225.1':
+    resolution: {integrity: sha512-3c/yTUEo8Th4aKwTkBikA+Q00JJKyvAT94K6Akj3dsopC+x0buwN1znORnK9MxG7DCCTHDugozhUjRa/ej1SJg==}
 
   '@hono/node-server@2.1.6':
     resolution: {integrity: sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==}
@@ -1432,7 +1432,7 @@ snapshots:
       human-id: 4.2.0
       prettier: 2.8.8
 
-  '@cloudflare/workers-types@4.20260607.1': {}
+  '@cloudflare/workers-types@5.20261225.1': {}
 
   '@hono/node-server@2.1.6(hono@4.12.23)':
     dependencies:

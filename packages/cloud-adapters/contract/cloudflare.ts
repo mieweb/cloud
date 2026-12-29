@@ -65,6 +65,10 @@ type Memory = Result<typeof Local.createMemoryKV>;
 type Valkey = Result<typeof OS.createValkeyKV>;
 type InprocNamespace = Result<typeof Local.createInprocNamespace>;
 
+// A digest inferred as any would otherwise pass ordinary assignment checks.
+type S3Object = NonNullable<Result<S3['head' | 'get' | 'put']>>;
+type CheckedDigest = Assert<Same<S3Object['checksums']['sha256'], ArrayBuffer | undefined>>;
+
 export interface AdapterContract {
   'D1 · SQLite': Surface<D1Database, SQLite>;
   'D1 · libSQL': Surface<D1Database, LibSQL>;

@@ -49,6 +49,26 @@ test('report added and removed fields and a signature change with unchanged adap
   assert.doesNotMatch(report, /KV · memory · get:/);
 });
 
+test('watch nested results and options even when their enclosing signatures stay the same', (t) => {
+  const latest = candidate(t, reference
+    .replace('interface R2StringChecksums {', '$& crc64?: string;')
+    .replace('metadata: Metadata | null;', 'metadata: Metadata | undefined;')
+    .replace('retryAlarm?: boolean;', 'retryAlarm: boolean;')
+    .replace('byokAlias?: string;', 'byokAlias: string;')
+    .replace('readonly aud: string;', 'readonly aud: string[];')
+    .replace('startSpan(name: string): Span;', 'startSpan(name: string, root?: boolean): Span;')
+    .replace('get isTraced(): boolean;', 'get isTraced(): boolean | null;'));
+  const report = compareContracts(pinned, latest);
+  assert.match(report, /\+ R2StringChecksums\.crc64: optional string/);
+  assert.match(report, /\+ KVNamespaceGetWithMetadataResult\.metadata: Metadata \| undefined/);
+  assert.match(report, /\+ DurableObjectAbortOptions\.retryAlarm: boolean/);
+  assert.match(report, /\+ AiWebSearchRequest\.byokAlias: string/);
+  assert.match(report, /\+ CloudflareAccessContext\.aud: readonly string\[\]/);
+  assert.match(report, /\+ Tracing\.startSpan: .*root\?: boolean/);
+  assert.match(report, /\+ Span\.isTraced: boolean \| null/);
+  assert.doesNotMatch(report, /R2Checksums\.toJSON|KVNamespace\.getWithMetadata|DurableObjectState\.abort|Ai\.websearch/);
+});
+
 test('a missing reference type in the candidate is actionable, a broken baseline fails the run', (t) => {
   const broken = candidate(t, reference.replace('interface R2Bucket {', 'interface RenamedBucket {'));
   assert.match(compareContracts(pinned, broken), /TS2304 .*R2Bucket/);

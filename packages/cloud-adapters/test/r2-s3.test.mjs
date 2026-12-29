@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 import { s3 } from '../test-support/s3.mjs';
 
@@ -177,4 +178,63 @@ test('list rejects truncated pages without a continuation token', async (t) => {
     body: '<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>',
   });
   await assert.rejects(bucket.list({ limit: 1 }));
+});
+
+test('list skips deleted or replaced objects and keeps the page cursor and key order', async (t) => {
+  const keys = ['a', 'deleted', 'replaced', 'd'];
+  const { bucket } = await s3(t, ({ method, url }) => {
+    if (method === 'GET') return {
+      body: `<ListBucketResult>
+        ${keys.map((key) => `<Contents><Key>${key}</Key><ETag>"v1"</ETag></Contents>`).join('')}
+        <CommonPrefixes><Prefix>dir/</Prefix></CommonPrefixes>
+        <IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken>
+      </ListBucketResult>`,
+    };
+    if (url.pathname.endsWith('/deleted')) return { status: 404 };
+    if (url.pathname.endsWith('/replaced')) return { status: 412 };
+    return {};
+  });
+  const page = await bucket.list({ include: ['customMetadata'] });
+  assert.deepEqual(page.objects.map((item) => item.key), ['a', 'd']);
+  assert.deepEqual(page.objects[0].customMetadata, {});
+  assert.deepEqual(page.delimitedPrefixes, ['dir/']);
+  assert.equal(page.truncated, true);
+  assert.equal(page.cursor, 'next');
+});
+
+test('list propagates permission failures when fetching metadata', async (t) => {
+  const { bucket } = await s3(t,
+    { body: '<ListBucketResult><Contents><Key>private</Key></Contents></ListBucketResult>' },
+    { status: 403 },
+  );
+  await assert.rejects(bucket.list({ include: ['httpMetadata'] }), (err) => err.$metadata.httpStatusCode === 403);
+});
+
+test('list rejects a malformed entry before requesting metadata without a key', async (t) => {
+  const { bucket, requests } = await s3(t,
+    { body: '<ListBucketResult><Contents><Size>7</Size></Contents></ListBucketResult>' },
+  );
+  await assert.rejects(bucket.list({ include: ['customMetadata'] }), /without an object key/);
+  assert.equal(requests.length, 1);
+});
+
+test('list bounds concurrent metadata lookups and preserves order across batches', async (t) => {
+  const keys = Array.from({ length: 19 }, (_, i) => `key-${i}`);
+  const contents = keys.map((key) => `<Contents><Key>${key}</Key></Contents>`).join('');
+  const { bucket } = await s3(t, { body: `<ListBucketResult>${contents}</ListBucketResult>` });
+  const send = S3Client.prototype.send;
+  let pending = 0;
+  let peak = 0;
+  t.mock.method(S3Client.prototype, 'send', async function (command) {
+    if (!(command instanceof HeadObjectCommand)) return send.call(this, command);
+    peak = Math.max(peak, ++pending);
+    // Let later entries finish ahead of the first, without relying on network timing.
+    if (command.input.Key === keys[0]) await new Promise(setImmediate);
+    else await Promise.resolve();
+    pending--;
+    return { Metadata: { label: command.input.Key } };
+  });
+  const { objects } = await bucket.list({ include: ['customMetadata'] });
+  assert.equal(peak, 8);
+  assert.deepEqual(objects.map((item) => item.customMetadata.label), keys);
 });

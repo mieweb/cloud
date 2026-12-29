@@ -89,9 +89,15 @@ export class Counter {
 async function handleKv(request, url, env) {
   if (!env.CACHE) return skipped('kv');
   if (request.method === 'PUT' || request.method === 'POST') {
-    const { key, value } = await request.json();
-    await env.CACHE.put(key, value);
+    const { key, value, metadata } = await request.json();
+    await env.CACHE.put(key, value, { metadata });
     return json({ ok: true, key });
+  }
+  const keys = url.searchParams.getAll('key');
+  if (keys.length > 1) {
+    const results = await env.CACHE.getWithMetadata(keys);
+    // Preserve null entries in JSON so the test can distinguish them from absent keys.
+    return json({ entries: Object.fromEntries(results) });
   }
   const key = url.searchParams.get('key');
   const value = await env.CACHE.get(key);
@@ -116,8 +122,18 @@ async function handleR2(request, url, env) {
   const key = url.searchParams.get('key');
   if (request.method === 'PUT' || request.method === 'POST') {
     const body = await request.text();
-    await env.BUCKET.put(key, body, { httpMetadata: { contentType: 'text/plain' } });
+    await env.BUCKET.put(key, body, {
+      httpMetadata: { contentType: 'text/plain' },
+      customMetadata: { source: 'test-app' },
+    });
     return json({ ok: true, key });
+  }
+  const include = url.searchParams.getAll('include');
+  if (include.length) {
+    const page = await env.BUCKET.list({ prefix: key, include });
+    const item = page.objects.find((object) => object.key === key);
+    if (!item) return json({ key }, 404);
+    return json({ key, httpMetadata: item.httpMetadata, customMetadata: item.customMetadata });
   }
   const obj = await env.BUCKET.get(key);
   if (!obj) return json({ key, value: null }, 404);

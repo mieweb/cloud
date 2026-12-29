@@ -23,7 +23,7 @@
   },
   "devDependencies": {
     "@changesets/cli": "^2.27.0",
-    "@cloudflare/workers-types": "^4.20240620.0",
+    "@cloudflare/workers-types": "5.20261225.1",
     "@types/node": "^22.0.0",
     "mieweb": "workspace:*",
     "typescript": "^5.6.0"

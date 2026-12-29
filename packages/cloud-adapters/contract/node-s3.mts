@@ -4,7 +4,10 @@ import type { createS3Bucket } from '@mieweb/cloud-adapters/os';
 declare const bucket: Awaited<ReturnType<typeof createS3Bucket>>;
 bucket.put('key', 'value', { onlyIf: { etagMatches: 'v1' }, sha256: new Uint8Array(32) });
 bucket.put('key', 'value', { onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: new Headers() });
-bucket.list({ prefix: 'docs/', limit: 2, cursor: 'token' });
+bucket.list({ prefix: 'docs/', limit: 2, cursor: 'token', include: ['httpMetadata', 'customMetadata'] });
+const page = await bucket.list({ include: ['customMetadata'] });
+// @ts-expect-error An unrequested metadata group can be empty.
+page.objects[0].httpMetadata.contentType.toLowerCase();
 
 // @ts-expect-error An unresolved Workers global would accept a numeric digest.
 bucket.put('key', 'value', { sha256: 42 });
@@ -16,3 +19,5 @@ bucket.put('key', 'value', { onlyIf: { etagMatches: 'v1', etagDoesNotMatch: '*' 
 bucket.put('key', 'value', { ssecKey: 'key' });
 // @ts-expect-error A page size must be numeric.
 bucket.list({ limit: '2' });
+// @ts-expect-error Only the two metadata groups can be requested.
+bucket.list({ include: ['checksums'] });
