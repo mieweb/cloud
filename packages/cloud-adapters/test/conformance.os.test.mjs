@@ -15,6 +15,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
+import { checkKVReads } from '../test-support/kv-reads.mjs';
 import { checkLiveR2, composeMinio } from '../test-support/live-r2.mjs';
 
 import {
@@ -150,6 +151,13 @@ test('R2 (s3): put/get/range/head/list/delete + metadata', async (t) => {
 });
 
 // --- KV over Valkey ------------------------------------------------------
+test('KV (valkey): multi-key reads distinguish missing entries from stored JSON null', async (t) => {
+  if (!haveValkey) return t.skip('Valkey not reachable');
+  const kv = await createValkeyKV({ ...VALKEY, namespace: `t:${randomUUID()}` });
+  t.after(() => kv._close());
+  await checkKVReads(kv);
+});
+
 test('KV (valkey): get/put/delete + TTL + metadata + list prefix', async (t) => {
   if (!haveValkey) return t.skip('Valkey not reachable');
   const kv = await createValkeyKV({ ...VALKEY, namespace: `t:${randomUUID().slice(0, 8)}` });

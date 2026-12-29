@@ -1,7 +1,10 @@
+import { Buffer } from 'node:buffer';
+import { createKVReads } from '../../adapters/kv-reads.mjs';
+
 /**
  * KV → Valkey/Redis adapter (os.mieweb.org target).
  *
- * Implements the audited KV subset: `get(key, opts)`, `getWithMetadata`,
+ * Supports single and multi-key text/JSON reads with optional metadata,
  * `put(key, value, { expirationTtl, expiration, metadata })`, `delete`, and a
  * prefix `list`. Values live under `<ns>:v:<key>`; optional per-key metadata
  * under `<ns>:m:<key>` (separate namespace so `list` never returns meta keys).
@@ -23,28 +26,20 @@ export async function createValkeyKV(cfg) {
   }
 
   return {
-    /**
-     * @param {string} key
-     * @param {'text'|'json'|{ type?: 'text'|'json' }} [opts]
-     */
-    async get(key, opts) {
-      const raw = await client.get(vKey(key));
-      if (raw === null) return null;
-      const type = typeof opts === 'string' ? opts : opts?.type ?? 'text';
-      return type === 'json' ? JSON.parse(raw) : raw;
-    },
-
-    /**
-     * @param {string} key
-     * @param {'text'|'json'|{ type?: 'text'|'json' }} [opts]
-     */
-    async getWithMetadata(key, opts) {
-      const [raw, meta] = await Promise.all([client.get(vKey(key)), client.get(mKey(key))]);
-      if (raw === null) return { value: null, metadata: null };
-      const type = typeof opts === 'string' ? opts : opts?.type ?? 'text';
-      const value = type === 'json' ? JSON.parse(raw) : raw;
-      return { value, metadata: meta ? JSON.parse(meta) : null };
-    },
+    ...createKVReads(async (keys, withMetadata) => {
+      const names = keys.map(vKey);
+      if (withMetadata) names.push(...keys.map(mKey));
+      // Keep GET's error behavior for scalar reads. MGET returns null for non-string values.
+      const rows = keys.length === 1
+        ? await Promise.all(names.map((name) => client.get(name)))
+        : await client.mget(...names);
+      return keys.map((_, i) => {
+        const value = rows[i];
+        if (value === null) return null;
+        const meta = withMetadata ? rows[keys.length + i] : null;
+        return { value, metadata: meta === null ? null : JSON.parse(meta) };
+      });
+    }),
 
     /**
      * @param {string} key
@@ -107,6 +102,7 @@ async function makeRedis(cfg) {
   });
 }
 
+/** @type {typeof import('ioredis').default | undefined} */
 let _Redis;
 async function loadIoredis() {
   if (_Redis) return _Redis;
