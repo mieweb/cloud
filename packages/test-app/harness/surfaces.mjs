@@ -93,6 +93,8 @@ export async function runSurfaceChecks(baseUrl, log = () => {}) {
     assert.equal(put.status, 200);
     const got = await req('GET', '/r2?key=note.txt');
     assert.equal(got.data.value, 'r2-works', 'r2 roundtrip');
+    const noKey = await req('GET', '/r2?include=customMetadata');
+    assert.equal(noKey.status, 400, 'metadata lookups must specify a key');
     const custom = await req('GET', '/r2?key=note.txt&include=customMetadata');
     assert.equal(custom.status, 200);
     assert.equal(custom.data.customMetadata.source, 'test-app');

@@ -120,6 +120,7 @@ async function handleDb(request, env) {
 async function handleR2(request, url, env) {
   if (!env.BUCKET) return skipped('r2');
   const key = url.searchParams.get('key');
+  if (!key) return json({ error: 'An R2 key is required' }, 400);
   if (request.method === 'PUT' || request.method === 'POST') {
     const body = await request.text();
     await env.BUCKET.put(key, body, {
@@ -130,7 +131,8 @@ async function handleR2(request, url, env) {
   }
   const include = url.searchParams.getAll('include');
   if (include.length) {
-    const page = await env.BUCKET.list({ prefix: key, include });
+    // The exact key sorts first. Avoid metadata lookups on unrelated S3 keys sharing its prefix.
+    const page = await env.BUCKET.list({ prefix: key, include, limit: 1 });
     const item = page.objects.find((object) => object.key === key);
     if (!item) return json({ key }, 404);
     return json({ key, httpMetadata: item.httpMetadata, customMetadata: item.customMetadata });

@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer';
  * @typedef {{ value: string, metadata: unknown }} Entry
  * @typedef {'text' | { type?: 'text', cacheTtl?: number }} TextOptions
  * @typedef {'json' | { type: 'json', cacheTtl?: number }} JsonOptions
+ * @typedef {'text' | 'json' | { type?: 'text' | 'json', cacheTtl?: number }} ReadOptions
  */
 
 /**
@@ -24,10 +25,12 @@ import { Buffer } from 'node:buffer';
  * @returns {{
  *   get(key: string, opts?: TextOptions): Promise<string | null>,
  *   get<T = unknown>(key: string, opts: JsonOptions): Promise<T | null>,
+ *   get(key: string, opts?: ReadOptions): Promise<unknown>,
  *   get(keys: string[], opts?: TextOptions): Promise<Map<string, string | null>>,
  *   get<T = unknown>(keys: string[], opts: JsonOptions): Promise<Map<string, T | null>>,
  *   getWithMetadata<M = unknown>(key: string, opts?: TextOptions): Promise<Result<string, M>>,
  *   getWithMetadata<T = unknown, M = unknown>(key: string, opts: JsonOptions): Promise<Result<T, M>>,
+ *   getWithMetadata(key: string, opts?: ReadOptions): Promise<Result<unknown, unknown>>,
  *   getWithMetadata<M = unknown>(keys: string[], opts?: TextOptions): Promise<Results<string, M>>,
  *   getWithMetadata<T = unknown, M = unknown>(keys: string[], opts: JsonOptions): Promise<Results<T, M>>,
  * }}
@@ -35,7 +38,7 @@ import { Buffer } from 'node:buffer';
 export function createKVReads(readEntries) {
   /**
    * @param {string | string[]} key
-   * @param {TextOptions | JsonOptions | undefined} opts
+   * @param {ReadOptions | undefined} opts
    * @param {boolean} withMetadata
    */
   async function read(key, opts, withMetadata) {
@@ -61,9 +64,9 @@ export function createKVReads(readEntries) {
   }
 
   return {
-    /** @param {string | string[]} key @param {TextOptions | JsonOptions} [opts] */
+    /** @param {string | string[]} key @param {ReadOptions} [opts] */
     get(key, opts) { return read(key, opts, false); },
-    /** @param {string | string[]} key @param {TextOptions | JsonOptions} [opts] */
+    /** @param {string | string[]} key @param {ReadOptions} [opts] */
     getWithMetadata(key, opts) { return read(key, opts, true); },
   };
 }

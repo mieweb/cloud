@@ -4,8 +4,13 @@ import type { createValkeyKV } from '@mieweb/cloud-adapters/os';
 
 declare const memory: ReturnType<typeof createMemoryKV>;
 declare const valkey: Awaited<ReturnType<typeof createValkeyKV>>;
+declare const format: 'text' | 'json';
+declare const options: { type?: 'text' | 'json' } | undefined;
 
 for (const kv of [memory, valkey]) {
+  // Single-key callers can choose the format at runtime.
+  await kv.get('key', format);
+  await kv.getWithMetadata('key', options);
   const one = await kv.getWithMetadata('key');
   const text: string | null = one.value;
   const many = await kv.getWithMetadata<{ id: number }, { tag: string }>(['key'], 'json');
