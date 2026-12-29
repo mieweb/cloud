@@ -22,7 +22,6 @@ import { matchesFilter } from './meta-filter.mjs';
  *
  * @param {string} filePath path to the vector .sqlite file (created if missing)
  * @param {{ dim?: number }} [opts] embedding dimension (default 768 = bge-base-en-v1.5)
- * @returns {Promise<import('../index.mjs').LocalVectorIndex>}
  */
 export async function createSqliteVecIndex(filePath, opts = {}) {
   const dim = opts.dim ?? 768;

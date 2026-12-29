@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { Cron } from 'croner';
 import { createCloudEnv, settleEnv } from './index.mjs';
 import { createUnsupportedBinding } from './adapters/unsupported.mjs';
 
@@ -38,6 +39,13 @@ export async function startLocalHost({ config }) {
   //    type stripping); the CLI launches us with one.
   const workerMod = await import(mainUrl);
   const handler = workerMod.default ?? workerMod;
+  // Validate every trigger before starting any timers, bindings or HTTP listeners.
+  const crons = wrangler.triggers?.crons ?? [];
+  if (!Array.isArray(crons)) throw new TypeError('[mieweb] triggers.crons must be an array');
+  if (crons.length && typeof handler.scheduled !== 'function') {
+    throw new TypeError('[mieweb] triggers.crons requires a scheduled() handler on the Worker');
+  }
+  const jobs = crons.map(compileTrigger);
 
   // Discover DO classes the worker re-exports (CallSession, SmsConversation…).
   /** @type {Record<string, new (s: any, e: any) => any>} */
@@ -97,26 +105,94 @@ export async function startLocalHost({ config }) {
     fetch: (/** @type {Request} */ request) => handler.fetch(request, env, ctx),
   });
 
-  // Cron: tick scheduled() on the worker's cadence (default every minute).
-  let cronTimer = null;
-  const crons = wrangler?.triggers?.crons;
-  if (Array.isArray(crons) && crons.length > 0 && typeof handler.scheduled === 'function') {
-    cronTimer = setInterval(() => {
-      Promise.resolve(
-        handler.scheduled({ cron: crons[0], scheduledTime: Date.now() }, env, ctx),
-      ).catch((err) => console.error('[mieweb] scheduled() threw', err));
-    }, 60_000);
-  }
+  const cancelTimers = jobs.map(({ cron, job }) => {
+    // Croner's recurring callback exposes the actual start time. Arm a one-shot
+    // for each match so even a delayed callback retains its original deadline.
+    let timer;
+    function arm() {
+      const deadline = job.nextRun();
+      if (!deadline) return;
+      timer = new Cron(deadline, {
+        timezone: 'UTC',
+        unref: true,
+        allowPast: true,
+        catch: (err) => console.error(`[mieweb] scheduled() failed for ${cron}`, err),
+      }, () => {
+        arm(); // Skip missed matches and let stop() cancel the next timer from inside the handler.
+        const controller = makeScheduledController(cron, deadline.getTime());
+        return handler.scheduled(controller, env, makeExecutionContext());
+      });
+    }
+    arm();
+    return () => timer?.stop();
+  });
 
   console.log(`[mieweb] local host listening on http://localhost:${port} (target=${config.target})`);
 
   return {
     port,
     stop() {
-      if (cronTimer) clearInterval(cronTimer);
+      for (const cancel of cancelTimers) cancel();
       server?.close?.();
     },
   };
+}
+
+/** @param {string} cron Original Wrangler expression, including whitespace and casing. */
+function compileTrigger(cron) {
+  // Croner also accepts ISO dates, aliases and extra operators outside Workers' syntax.
+  if (typeof cron !== 'string' || !/^[\da-z*,/#\s-]+$/i.test(cron) || /(^|[\s,])\//.test(cron)) {
+    throw new Error(`[mieweb] invalid cron trigger: ${cron}`);
+  }
+  const fields = cron.trim().split(/\s+/);
+  if (fields.length !== 5) throw new Error(`[mieweb] invalid cron trigger: ${cron}`);
+  // A standalone L in the weekday field means Saturday in Cloudflare's parser.
+  if (fields[4] === 'L') fields[4] = 'SAT';
+  const job = new Cron(fields.map(expandWrappedRanges).join(' '), {
+    mode: '5-part',
+    timezone: 'UTC',
+    alternativeWeekdays: true, // Workers use 1 = Sunday through 7 = Saturday.
+    sloppyRanges: true, // Allow a step from a starting value, e.g. 5/10.
+  });
+  return { cron, job };
+}
+
+const cronFields = [
+  { min: 0, max: 59 },
+  { min: 0, max: 23 },
+  { min: 1, max: 31 },
+  { min: 1, max: 12, names: 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ') },
+  { min: 1, max: 7, names: 'SUN MON TUE WED THU FRI SAT'.split(' ') },
+];
+
+/** @param {string} field @param {number} index */
+function expandWrappedRanges(field, index) {
+  const { min, max, names = [] } = cronFields[index];
+  const width = max - min + 1;
+  const value = (token) => /^\d+$/.test(token) ? Number(token) : min + names.indexOf(token.toUpperCase());
+  return field.split(',').map((part) => {
+    const range = /^([a-z]{3}|\d+)-([a-z]{3}|\d+)(?:\/(\d+))?$/i.exec(part);
+    if (!range) return part;
+    const start = value(range[1]);
+    const end = value(range[2]);
+    const step = Number(range[3] ?? 1);
+    if (start <= end) return part; // Croner handles ordinary ranges.
+    if (end < min || start > max || step < 1 || step >= width) {
+      throw new Error(`[mieweb] invalid cron range: ${part}`);
+    }
+    // Workers step continuously across the boundary. 56-5/3 means 56,59,2,5.
+    const values = [];
+    for (let i = start; i <= end + width; i += step) values.push(i > max ? i - width : i);
+    return values.join(',');
+  }).join(',');
+}
+
+/** @typedef {ReturnType<typeof makeScheduledController>} NodeScheduledController */
+/** @typedef {ReturnType<typeof makeExecutionContext>} NodeExecutionContext */
+
+/** @param {string} cron @param {number} scheduledTime */
+function makeScheduledController(cron, scheduledTime) {
+  return { type: 'scheduled', cron, scheduledTime, noRetry() {} };
 }
 
 /** Minimal ExecutionContext: runs waitUntil work but doesn't block responses. */

@@ -14,11 +14,11 @@ export { registerDriver, getDriver, driverNames } from './registry.mjs';
 export { applyMigrations } from './migrate.mjs';
 
 /**
- * @typedef {object} LocalD1
- * @typedef {object} LocalBucket
- * @typedef {object} LocalKV
- * @typedef {object} LocalQueue
- * @typedef {object} LocalDurableNamespace
+ * @typedef {Awaited<ReturnType<typeof import('./adapters/d1-sqlite.mjs').createSqliteD1>>} LocalD1
+ * @typedef {Awaited<ReturnType<typeof import('./adapters/r2-fs.mjs').createFsBucket>>} LocalBucket
+ * @typedef {Awaited<ReturnType<typeof import('./adapters/kv-memory.mjs').createMemoryKV>>} LocalKV
+ * @typedef {Awaited<ReturnType<typeof import('./adapters/queue-inproc.mjs').createInprocQueue>>} LocalQueue
+ * @typedef {Awaited<ReturnType<typeof import('./adapters/durable-inproc.mjs').createInprocNamespace>>} LocalDurableNamespace
  * @typedef {(batch: any, env: any) => unknown} QueueConsumer
  */
 

@@ -14,6 +14,7 @@
 //
 // Flags:
 //   --keep-infra   leave the docker compose stack running after the docker run
+//   --strict-docker  fail if Docker or its services are unavailable
 //   --strict-cf    treat an unavailable Cloudflare/wrangler as a failure
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -21,6 +22,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { rmSync } from 'node:fs';
 
+import { waitForInfra } from '../../cloud-adapters/wait-for-infra.mjs';
+import { checkLiveR2, composeMinio } from '../../cloud-adapters/test-support/live-r2.mjs';
 import { runSurfaceChecks } from './surfaces.mjs';
 
 const harnessDir = dirname(fileURLToPath(import.meta.url));
@@ -35,6 +38,7 @@ const argv = process.argv.slice(2);
 const targetArg = readFlagValue('--target') ?? 'local';
 const keepInfra = argv.includes('--keep-infra');
 const strictCf = argv.includes('--strict-cf');
+const strictDocker = argv.includes('--strict-docker');
 
 const targets = targetArg === 'all' ? ['cf', 'local', 'docker'] : [targetArg];
 
@@ -101,6 +105,7 @@ async function runHostTarget(miewebTarget, { mustPass }) {
 
 async function runDocker() {
   if (!commandExists('docker')) {
+    if (strictDocker) throw new Error('docker not installed');
     return { target: 'docker', status: 'skip', reason: 'docker not installed' };
   }
   log('  bringing up docker compose (libSQL + MinIO + Valkey)…');
@@ -109,13 +114,13 @@ async function runDocker() {
     stdio: 'inherit',
   });
   if (up.status !== 0) {
+    if (strictDocker) throw new Error('docker compose up failed');
     return { target: 'docker', status: 'skip', reason: 'docker compose up failed' };
   }
   try {
-    // The libSQL image has no in-container health probe, so confirm readiness
-    // over HTTP from the host before booting the worker (avoids a startup race).
-    await waitForUrl('http://localhost:8080/health', 30_000, 'libSQL');
-    await waitForUrl('http://localhost:9000/minio/health/live', 30_000, 'MinIO');
+    await waitForInfra();
+    await checkLiveR2(composeMinio);
+    log('  ✓ live R2 on MinIO (conditions, checksums, metadata, ranges, pagination, deletes)');
     return await runHostTarget('mieweb', { mustPass: CORE.concat('vector') });
   } finally {
     if (keepInfra) {
@@ -208,20 +213,6 @@ function captureTail(child, max = 40) {
   child.stdout?.on('data', onData);
   child.stderr?.on('data', onData);
   return lines;
-}
-
-async function waitForUrl(url, timeoutMs, label) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(1000) });
-      if (res.ok || res.status === 404) return; // reachable
-    } catch {
-      // not up yet
-    }
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  throw new Error(`timed out waiting for ${label} at ${url}`);
 }
 
 async function waitForHealth(baseUrl, timeoutMs, child, tail) {

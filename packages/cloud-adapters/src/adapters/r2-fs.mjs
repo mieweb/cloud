@@ -8,6 +8,7 @@ import {
   readdirSync,
 } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { objectBody } from './r2-body.mjs';
 
 /**
  * R2 → filesystem-backed object storage adapter.
@@ -21,7 +22,6 @@ import { join, dirname } from 'node:path';
  * Keys may contain `/`; intermediate directories are created on write.
  *
  * @param {string} root directory that backs this bucket
- * @returns {import('../index.mjs').LocalBucket}
  */
 export function createFsBucket(root) {
   mkdirSync(root, { recursive: true });
@@ -41,14 +41,13 @@ export function createFsBucket(root) {
   }
 
   /**
-   * Build an R2Object/R2ObjectBody-compatible wrapper over a Buffer.
+   * Build the metadata shared by head, get, list and put.
    * @param {string} key
    * @param {Buffer} buf
-   * @param {boolean} withBody
    */
-  function toObject(key, buf, withBody) {
+  function toObject(key, buf) {
     const meta = readMeta(key);
-    const base = {
+    return {
       key,
       size: buf.length,
       etag: `"${buf.length.toString(16)}"`,
@@ -60,24 +59,6 @@ export function createFsBucket(root) {
       writeHttpMetadata(headers) {
         const ct = meta.httpMetadata?.contentType;
         if (ct) headers.set('content-type', ct);
-      },
-    };
-    if (!withBody) return base;
-    return {
-      ...base,
-      body: bufferToReadableStream(buf),
-      bodyUsed: false,
-      async arrayBuffer() {
-        return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-      },
-      async text() {
-        return buf.toString('utf8');
-      },
-      async json() {
-        return JSON.parse(buf.toString('utf8'));
-      },
-      async blob() {
-        return new Blob([buf]);
       },
     };
   }
@@ -98,14 +79,14 @@ export function createFsBucket(root) {
           typeof range.length === 'number' ? start + range.length : buf.length;
         buf = buf.subarray(start, end);
       }
-      return toObject(key, buf, true);
+      return { ...toObject(key, buf), ...objectBody(buf) };
     },
 
     /** @param {string} key */
     async head(key) {
       const p = objPath(key);
       if (!existsSync(p) || statSync(p).isDirectory()) return null;
-      return toObject(key, readFileSync(p), false);
+      return toObject(key, readFileSync(p));
     },
 
     /**
@@ -125,7 +106,7 @@ export function createFsBucket(root) {
           customMetadata: opts?.customMetadata ?? {},
         }),
       );
-      return toObject(key, buf, false);
+      return toObject(key, buf);
     },
 
     /** @param {string} key */
@@ -141,7 +122,7 @@ export function createFsBucket(root) {
       for (const key of walk(root, root)) {
         if (key.endsWith('.__meta.json')) continue;
         if (!key.startsWith(prefix)) continue;
-        objects.push(toObject(key, readFileSync(objPath(key)), false));
+        objects.push(toObject(key, readFileSync(objPath(key))));
       }
       return { objects, truncated: false, delimitedPrefixes: [] };
     },
@@ -162,16 +143,6 @@ function walk(dir, root) {
     else out.push(full.slice(root.length + 1));
   }
   return out;
-}
-
-/** @param {Buffer} buf */
-function bufferToReadableStream(buf) {
-  return new ReadableStream({
-    start(controller) {
-      controller.enqueue(new Uint8Array(buf));
-      controller.close();
-    },
-  });
 }
 
 /** @param {ArrayBuffer|ArrayBufferView|string|ReadableStream|Blob} value */

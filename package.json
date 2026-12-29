@@ -10,12 +10,14 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p packages/cloud-adapters/contract/tsconfig.node.json",
     "test": "pnpm -r --if-present test",
     "mieweb": "mieweb",
     "changeset": "changeset",
     "version-packages": "changeset version",
     "release": "changeset publish",
+    "check:contracts": "node scripts/check-cloudflare-contract.mjs",
+    "check:cloudflare-upstream": "node scripts/check-cloudflare-upstream.mjs",
     "check:packs": "node scripts/check-packs.mjs",
     "check:cli-install": "node scripts/check-cli-install.mjs"
   },

@@ -15,7 +15,6 @@
  * @param {string} [cfg.host]  backend base URL (default http://localhost:11434)
  * @param {{ embed?: string }} [cfg.models]  local model names (embed default 'nomic-embed-text')
  * @param {typeof fetch} [cfg.fetch]  injectable fetch (for tests)
- * @returns {import('../index.mjs').LocalAi}
  */
 export function createAiBackend(cfg = {}) {
   const backend = cfg.backend ?? 'ollama';

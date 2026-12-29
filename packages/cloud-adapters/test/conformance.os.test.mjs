@@ -15,19 +15,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
+import { checkLiveR2, composeMinio } from '../test-support/live-r2.mjs';
 
 import {
   createLibsqlD1,
   createLibsqlVecIndex,
-  createS3Bucket,
   createValkeyKV,
   createValkeyQueue,
 } from '../src/os/index.mjs';
 
 const LIBSQL_URL = process.env.MIEWEB_LIBSQL_URL ?? 'http://localhost:8080';
-const S3_ENDPOINT = process.env.MIEWEB_S3_ENDPOINT ?? 'http://localhost:9000';
+const S3_ENDPOINT = process.env.MIEWEB_S3_ENDPOINT ?? composeMinio.endpoint;
 const VALKEY = { host: '127.0.0.1', port: 6379 };
-const S3_CREDS = { accessKeyId: 'minioadmin', secretAccessKey: 'minioadmin' };
+const S3_CREDS = {
+  accessKeyId: process.env.MIEWEB_TEST_S3_ACCESS_KEY_ID ?? composeMinio.accessKeyId,
+  secretAccessKey: process.env.MIEWEB_TEST_S3_SECRET_ACCESS_KEY ?? composeMinio.secretAccessKey,
+};
 
 async function reachable(url) {
   try {
@@ -143,37 +146,7 @@ test('Vectorize (libsql-vec): upsert/query/filter/getByIds/deleteByIds', async (
 // --- R2 over S3/MinIO ----------------------------------------------------
 test('R2 (s3): put/get/range/head/list/delete + metadata', async (t) => {
   if (!haveS3) return t.skip('MinIO not reachable');
-  const bucket = `mwc-test-${randomUUID().slice(0, 8)}`;
-  const r2 = await createS3Bucket({
-    endpoint: S3_ENDPOINT,
-    ...S3_CREDS,
-    bucket,
-    forcePathStyle: true,
-  });
-
-  await r2.put('greeting.txt', 'hello world', {
-    httpMetadata: { contentType: 'text/plain' },
-    customMetadata: { owner: 'alice' },
-  });
-
-  const obj = await r2.get('greeting.txt');
-  assert.equal(await obj.text(), 'hello world');
-  assert.equal(obj.httpMetadata.contentType, 'text/plain');
-  assert.equal(obj.customMetadata.owner, 'alice');
-
-  const ranged = await r2.get('greeting.txt', { range: { offset: 6, length: 5 } });
-  assert.equal(await ranged.text(), 'world');
-
-  const head = await r2.head('greeting.txt');
-  assert.equal(head.size, 11);
-
-  await r2.put('docs/a.txt', 'a');
-  await r2.put('docs/b.txt', 'b');
-  const listed = await r2.list({ prefix: 'docs/' });
-  assert.deepEqual(listed.objects.map((o) => o.key).sort(), ['docs/a.txt', 'docs/b.txt']);
-
-  await r2.delete('greeting.txt');
-  assert.equal(await r2.get('greeting.txt'), null);
+  await checkLiveR2({ endpoint: S3_ENDPOINT, ...S3_CREDS });
 });
 
 // --- KV over Valkey ------------------------------------------------------

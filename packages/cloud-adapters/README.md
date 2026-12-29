@@ -14,8 +14,9 @@ rarely import it directly.
 
 Importing `./os` registers its drivers into the shared registry
 (`registerDriver(name, factory)`), so `createCloudEnv` dispatches by the
-`driver` field in `mieweb.jsonc` with no core changes. Surfaces a target can't
-provide throw an explicit `UnsupportedBindingError` rather than failing quietly.
+`driver` field in `mieweb.jsonc` with no core changes. Support varies by method and option. See the
+[service gap map](https://github.com/mieweb/cloud/tree/main/packages/cloud-adapters/contract)
+for verified differences and the checks to run before changing targets.
 
 ## Backend SDKs are optional peers
 
@@ -35,6 +36,52 @@ pnpm add -D @libsql/client @aws-sdk/client-s3 ioredis
 Copy the `targets.mieweb` block from [`mieweb.sample.jsonc`](./mieweb.sample.jsonc)
 into the app's `mieweb.jsonc`, then `mieweb --target mieweb dev`.
 
+### S3-backed R2 buckets
+
+Use `@aws-sdk/client-s3` 3.700.0 or newer within v3 and an endpoint that enforces
+conditional writes and SHA-256 checksums. The S3 driver supports create-only
+`put` with `onlyIf: { etagDoesNotMatch: '*' }` and replacement with
+`onlyIf: { etagMatches: etag }`. HTTP 412 returns `null` for a
+conditional write, as does an explicit `NoSuchKey` response to `If-Match`.
+Missing buckets, unclassified 404s, conflicts (HTTP 409) and unsupported
+conditions throw. If the installed SDK drops a requested condition or SHA-256
+header during serialization, the driver stops the write before dispatch.
+
+The driver accepts binary or hexadecimal SHA-256 digests, preserves
+`contentType` and `cacheControl`, and requests stored checksums on HEAD and full
+GET. A 403 on HEAD triggers a metadata-only retry for objects whose checksums
+require extra permissions. The driver rejects PUT requests with MD5, SHA-1,
+SHA-384, SHA-512 or customer-provided encryption keys. The filesystem driver
+still ignores write conditions.
+
+`list` passes the opaque cursor from one page to the next. Keep the same prefix
+and continue while `truncated` is true. `delete` accepts a key or an array and
+batches up to 1,000 keys per request. Keys that XML cannot represent are
+deleted individually. The driver collects per-key errors across all
+successful batch responses. Inspect `AggregateError.errors` for their S3 keys
+and error codes. If a later request interrupts the remaining batches, its
+error is available as `AggregateError.cause`. With no earlier per-key errors,
+the driver propagates the request error directly.
+
+### Scheduled Workers
+
+On both Node targets, each five-field expression in `triggers.crons` runs in
+UTC. When triggers are configured, the Worker must export a callable
+`scheduled` handler or the host fails at startup. The handler receives the
+original expression in `controller.cron` and
+the timer's scheduled deadline in epoch milliseconds in `controller.scheduledTime`.
+A delayed callback keeps that deadline and resumes at the next future match.
+Wrapped ranges keep their step across boundaries. For example, `NOV-FEB/2`
+selects November and January, and `0 20-4/2 * * *` runs every two hours
+from 20:00 through 04:00 UTC.
+Weekdays run from 1 (Sunday) to 7 (Saturday). The host validates expressions
+at startup using Croner. Some Cloudflare extensions, including day-of-month
+offsets such as `L-3`, are unsupported.
+
+Each running host schedules its own jobs. Stopping the host cancels pending
+timers. Jobs missed during downtime are skipped. If you run multiple replicas,
+ensure duplicate invocations are safe or run the schedules on one host.
+
 ## Develop / test against live infra
 
 ```sh
@@ -43,8 +90,14 @@ pnpm --filter @mieweb/cloud-adapters test        # local + os conformance suites
 pnpm --filter @mieweb/cloud-adapters infra:down  # tear down (-v removes volumes)
 ```
 
-Both suites self-skip whatever isn't installed or reachable, so `pnpm -r test`
+`infra:up` waits for MinIO and libSQL to respond to their health checks and
+for Valkey to pass its Compose check. Both suites skip unavailable services, so `pnpm -r test`
 stays green without Docker or native builds.
+
+To run the live bucket tests against a separate disposable MinIO instance,
+set `MIEWEB_S3_ENDPOINT`, `MIEWEB_TEST_S3_ACCESS_KEY_ID` and
+`MIEWEB_TEST_S3_SECRET_ACCESS_KEY`. The tests need permission to create, list,
+empty and delete a temporary bucket with a random name. Cleanup runs even if a check fails.
 
 **Status: 0.x — the API may change between minor versions.**
 

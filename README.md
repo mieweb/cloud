@@ -32,7 +32,7 @@ Packages, split by *what a consumer must install*, not by module:
 | [`@mieweb/cli`](packages/cli) | Implements the **`mieweb`** command. Its built-in providers deploy to os.mieweb.org (default) and Cloudflare. The Node host harness runs workers locally with the appropriate binding adapters. |
 | [`@mieweb/deploy-contract`](packages/deploy-contract) | **Zero dependencies.** The provider-agnostic control-plane contract: the `DeployProvider` interface (+ `AuthError`, `RESOURCE_KINDS`) and a `./testkit` conformance suite. The CLI consumes it; deploy backends implement it. |
 | [`@mieweb/deploy-wrangler`](packages/deploy-wrangler) | The **Cloudflare reference** `DeployProvider` — uses an existing Wrangler installation or fetches it on demand for Cloudflare commands. Set `MIEWEB_REAL_WRANGLER` for an explicit override. The canonical implementation other providers (opensource-server, future AWS/GCP) are measured against via the test-kit. |
-| [`@mieweb/test-app`](packages/test-app) *(private)* | A tiny worker that exercises **every** contract surface over plain HTTP, plus a cross-target runner. The same worker + the same assertions prove the layer on `cloudflare`, `local`, and `mieweb`. See [Try it](#try-it-the-test-app). |
+| [`@mieweb/test-app`](packages/test-app) *(private)* | A small worker and cross-target runner that exercise representative operations over HTTP. See [Try it](#try-it-the-test-app). |
 
 ## How a consuming app wires it in
 
@@ -124,6 +124,10 @@ first, then a project-installed Wrangler, and fetches it on demand when needed.
 The CLI installation itself does not require Wrangler. To supply a custom
 deploy provider for a target, set `targets.<target>.provider` in `mieweb.jsonc`.
 
+## Cloudflare compatibility
+
+The [service gap map](packages/cloud-adapters/contract/README.md) separates reproduced failures from cases needing more tests. The [generated type map](packages/cloud-adapters/contract/type-map.md) compares the Node drivers with the pinned Cloudflare declarations. Run `pnpm check:contracts --strict` to see the current behavioral failures.
+
 ## Try it: the test app
 
 [`packages/test-app`](packages/test-app) is a worker whose routes each touch
@@ -172,8 +176,8 @@ image pipeline, and the `myapp` walkthrough.
 versions.** Cloudflare is fully supported; the `local` Node target
 and the `mieweb` (os.mieweb.org) target both cover D1, R2, KV, Queues, Durable
 Objects, and Vectorize, with Workers AI available when a model backend is
-configured. Every target is exercised by the [test app](#try-it-the-test-app)
-and in [CI](.github/workflows/ci.yml).
+configured. The [test app](#try-it-the-test-app) reports which targets ran
+and which were skipped in [CI](.github/workflows/ci.yml).
 
 ## License
 
