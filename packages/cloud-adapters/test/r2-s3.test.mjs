@@ -46,12 +46,53 @@ test('put preserves If-Match quotes, Headers metadata and the selected digest by
   assert.deepEqual(written.checksums.toJSON(), { sha256: digest.toString('hex') });
 });
 
+test('put honors conditions and metadata from a different Headers implementation', async (t) => {
+  const { bucket, requests } = await s3(t, {}, {
+    status: 412, body: '<Error><Code>PreconditionFailed</Code></Error>',
+  });
+  // Same lookup semantics, different prototype from the host's global Headers.
+  function otherHeaders(init) {
+    const values = new Headers(init);
+    return { get: values.get.bind(values), has: values.has.bind(values) };
+  }
+  const headers = otherHeaders({
+    'If-None-Match': '*', 'Content-Type': 'text/plain', 'Cache-Control': 'no-store',
+  });
+  const written = await bucket.put('key', 'first', { onlyIf: headers, httpMetadata: headers });
+  assert.equal(requests[0].headers['if-none-match'], '*');
+  assert.equal(requests[0].headers['content-type'], 'text/plain');
+  assert.equal(requests[0].headers['cache-control'], 'no-store');
+  assert.deepEqual(written.httpMetadata, { contentType: 'text/plain', cacheControl: 'no-store' });
+  const stale = otherHeaders({ 'If-Match': '"old"' });
+  assert.equal(await bucket.put('key', 'second', { onlyIf: stale }), null);
+  assert.equal(requests[1].headers['if-match'], '"old"');
+  const dated = otherHeaders({ 'If-Unmodified-Since': new Date(0).toUTCString() });
+  await assert.rejects(bucket.put('key', 'third', { onlyIf: dated }), TypeError);
+  assert.equal(requests.length, 2);
+});
+
+test('empty condition objects and request Headers without preconditions allow a normal put', async (t) => {
+  const { bucket, requests } = await s3(t, {}, {});
+  for (const onlyIf of [{}, new Headers()]) {
+    const written = await bucket.put('key', 'data', { onlyIf });
+    assert.equal(written.size, 4);
+  }
+  assert.equal(requests.length, 2);
+  for (const { headers } of requests) {
+    assert.equal(headers['if-match'], undefined);
+    assert.equal(headers['if-none-match'], undefined);
+  }
+});
+
 test('put rejects invalid digests and unsupported preconditions before writing', async (t) => {
   const { bucket, requests } = await s3(t);
   for (const opts of [
     { sha256: 'z'.repeat(64) },
     { sha256: new Uint8Array(31) },
     { onlyIf: { etagDoesNotMatch: 'v1' } },
+    { onlyIf: { get: () => '*' } },
+    { onlyIf: { has: () => true } },
+    { httpMetadata: { get: () => 'no-store', has: false } },
     { onlyIf: new Headers({ 'If-Unmodified-Since': new Date(0).toUTCString() }) },
   ]) {
     await assert.rejects(bucket.put('key', 'data', opts), TypeError);

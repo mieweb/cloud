@@ -19,7 +19,7 @@ function readReport(text, number, standalone = false) {
   const body = text?.trim() ?? '';
   const from = body.indexOf(start);
   const to = body.indexOf(end);
-  if (from < 0 && to < 0) return '';
+  if (from < 0 && to < 0) return;
   if (from < 0 || to < from || from !== body.lastIndexOf(start) || to !== body.lastIndexOf(end) ||
       (standalone && (from !== 0 || to + end.length !== body.length))) {
     throw new Error(`Check the contract markers on issue #${number} before updating`);
@@ -78,16 +78,17 @@ export async function syncCloudflareIssue(markdown, env = process.env, request =
   }
 
   async function findReport(number) {
+    let found;
     for (let page = 1; ; page++) {
       const response = await api('GET', `/${number}/comments?per_page=100&page=${page}`);
       for (const comment of await response.json()) {
         if (comment.user?.login !== bot) continue;
-        const body = comment.body?.trim() ?? '';
-        if (body.startsWith(start) || body.endsWith(end)) {
-          return { id: comment.id, report: readReport(body, number, true) };
-        }
+        const report = readReport(comment.body, number, true);
+        if (report === undefined) continue;
+        if (found) throw new Error(`Multiple contract reports on issue #${number}`);
+        found = { id: comment.id, report };
       }
-      if (!response.headers.get('link')?.includes('rel="next"')) return;
+      if (!response.headers.get('link')?.includes('rel="next"')) return found;
     }
   }
 
@@ -109,7 +110,7 @@ export async function syncCloudflareIssue(markdown, env = process.env, request =
   const comment = await findReport(number);
   // Existing trackers may have a baseline report in their original description.
   const current = comment?.report ?? readReport(issue.body, number);
-  if (findings(current) === changes) return `Issue #${number} is unchanged.`;
+  if (current !== undefined && findings(current) === changes) return `Issue #${number} is unchanged.`;
 
   // Reopen first so a failed comment write is retried on the next run.
   if (issue.state === 'closed') await api('PATCH', `/${number}`, { state: 'open' });

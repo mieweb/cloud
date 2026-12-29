@@ -118,12 +118,26 @@ test('a configured tracker without a legacy report receives its first comment', 
 });
 
 test('malformed bot reports fail without overwriting unrelated content', async () => {
-  for (const body of ['<!-- mieweb:cloudflare-contract:start -->\nNotes', section('old') + '\nNotes']) {
+  for (const body of [
+    '<!-- mieweb:cloudflare-contract:start -->\nNotes',
+    'Before\n<!-- mieweb:cloudflare-contract:end -->\nAfter',
+    section('old') + '\nNotes',
+    'Before\n' + section('old') + '\nAfter',
+    section('old') + '\n' + section('copy'),
+  ]) {
     await assert.rejects(run('new', [
       ['GET', issues(), [tracker]],
       ['GET', comments(42), [{ id: 67, user: bot, body }]],
     ]), /markers on issue #42/);
   }
+});
+
+test('multiple bot reports across pages are ambiguous and must not be updated', async () => {
+  await assert.rejects(run('new', [
+    ['GET', issues(), [tracker]],
+    ['GET', comments(42), next([{ id: 67, user: bot, body: section('old') }])],
+    ['GET', comments(42, 2), [{ id: 68, user: bot, body: section('copy') }]],
+  ]), /Multiple contract reports on issue #42/);
 });
 
 test('an incomplete legacy report cannot trigger a new comment', async () => {

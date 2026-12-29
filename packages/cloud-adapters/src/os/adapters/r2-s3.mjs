@@ -153,11 +153,12 @@ export async function createS3Bucket(cfg) {
       }
       const condition = putCondition(opts?.onlyIf);
       const metadata = opts?.httpMetadata;
+      const headers = isHeaders(metadata);
       const info = {
-        ContentType: metadata instanceof Headers
+        ContentType: headers
           ? metadata.get('content-type') ?? undefined
           : metadata?.contentType,
-        CacheControl: metadata instanceof Headers
+        CacheControl: headers
           ? metadata.get('cache-control') ?? undefined
           : metadata?.cacheControl,
         Metadata: opts?.customMetadata,
@@ -249,12 +250,27 @@ export async function createS3Bucket(cfg) {
 }
 
 /**
+ * Other fetch implementations can supply Headers with a different prototype.
+ * @param {unknown} value
+ * @returns {value is Pick<Headers, 'get' | 'has'>}
+ */
+function isHeaders(value) {
+  if (value === null || typeof value !== 'object') return false;
+  if (!('get' in value) && !('has' in value)) return false;
+  if (!('get' in value) || typeof value.get !== 'function'
+    || !('has' in value) || typeof value.has !== 'function') {
+    throw new TypeError('Expected Headers with both get() and has()');
+  }
+  return true;
+}
+
+/**
  * Use an atomic S3 precondition. A separate HEAD before PUT would race other writers.
  * @param {{ etagMatches?: string, etagDoesNotMatch?: string, uploadedBefore?: Date, uploadedAfter?: Date } | Headers | undefined} onlyIf
  */
 function putCondition(onlyIf) {
   if (!onlyIf) return;
-  const headers = onlyIf instanceof Headers;
+  const headers = isHeaders(onlyIf);
   const match = headers ? onlyIf.get('if-match') : onlyIf.etagMatches;
   const none = headers ? onlyIf.get('if-none-match') : onlyIf.etagDoesNotMatch;
   const dated = headers
