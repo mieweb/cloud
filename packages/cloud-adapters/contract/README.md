@@ -55,7 +55,7 @@ The [Cloudflare contract watch](../../../.github/workflows/cloudflare-contract.y
 
 The report shows changes to members and overloads on the types in the adapter map, selected related types, and each driver's compatibility results. A published release that breaks compilation of the fixture produces a diagnostic report. A broken baseline or failed download fails the job.
 
-Scheduled runs target [issue #40](https://github.com/mieweb/cloud/issues/40) by number. Only the marked report is replaced. If the issue or its markers are missing, the run fails. Closing the issue acknowledges the current findings. New findings reopen it. Version changes alone and empty reports leave the issue alone. Repositories without a configured issue reuse an Actions-created tracker with the expected title or create one if none exists.
+Scheduled runs target [issue #40](https://github.com/mieweb/cloud/issues/40) by number and maintain one GitHub Actions comment. The description and maintainer comments stay untouched. The original comparison in the description serves as the baseline until findings change. Closing the issue acknowledges the current findings. New findings reopen it. Version changes alone and empty reports leave the issue alone. Repositories without a configured issue reuse an Actions-created tracker with the expected title or create one if none exists.
 
 Pull requests that change the check, root manifest, lockfile or reviewed map get a read-only preview. Manual runs also preview by default. To publish a report manually, run the workflow on the default branch with `publish_issue` enabled. [Issue #39](https://github.com/mieweb/cloud/issues/39) tracks the separate monthly check for runtime behavior that declarations cannot show.
 

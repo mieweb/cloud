@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 
 const start = '<!-- mieweb:cloudflare-contract:start -->';
 const end = '<!-- mieweb:cloudflare-contract:end -->';
+const bot = 'github-actions[bot]';
 const title = 'Review upstream changes to the Cloudflare Workers contract';
 // Scope manually created trackers to their repository, including when running the CLI directly.
 const configuredIssues = new Map([['mieweb/cloud', 40]]);
@@ -12,6 +13,18 @@ const configuredIssues = new Map([['mieweb/cloud', 40]]);
 function findings(report) {
   const lines = report.replaceAll('\r\n', '\n').split('\n');
   return lines.slice(lines.indexOf('<!-- contract-diff -->') + 1).join('\n').trim();
+}
+
+function readReport(text, number, standalone = false) {
+  const body = text?.trim() ?? '';
+  const from = body.indexOf(start);
+  const to = body.indexOf(end);
+  if (from < 0 && to < 0) return '';
+  if (from < 0 || to < from || from !== body.lastIndexOf(start) || to !== body.lastIndexOf(end) ||
+      (standalone && (from !== 0 || to + end.length !== body.length))) {
+    throw new Error(`Check the contract markers on issue #${number} before updating`);
+  }
+  return body.slice(from + start.length, to);
 }
 
 export async function syncCloudflareIssue(markdown, env = process.env, request = fetch) {
@@ -56,7 +69,7 @@ export async function syncCloudflareIssue(markdown, env = process.env, request =
     for (let page = 1; ; page++) {
       const response = await api('GET', `?state=all&per_page=100&page=${page}`);
       for (const item of await response.json()) {
-        if (item.pull_request || item.user?.login !== 'github-actions[bot]' || item.title !== title) continue;
+        if (item.pull_request || item.user?.login !== bot || item.title !== title) continue;
         if (item.state === 'open') return item;
         closed ??= item;
       }
@@ -64,22 +77,45 @@ export async function syncCloudflareIssue(markdown, env = process.env, request =
     }
   }
 
-  const section = [start, report, end].join('\n');
+  async function findReport(number) {
+    for (let page = 1; ; page++) {
+      const response = await api('GET', `/${number}/comments?per_page=100&page=${page}`);
+      for (const comment of await response.json()) {
+        if (comment.user?.login !== bot) continue;
+        const body = comment.body?.trim() ?? '';
+        if (body.startsWith(start) || body.endsWith(end)) {
+          return { id: comment.id, report: readReport(body, number, true) };
+        }
+      }
+      if (!response.headers.get('link')?.includes('rel="next"')) return;
+    }
+  }
+
+  // Never write the body of an existing issue. The checklist and notes may have
+  // changed since the GET. Only the dedicated Actions comment belongs to this job.
+  const body = [start, report, end].join('\n');
   const issue = await findTracker();
   if (!issue) {
-    const created = await api('POST', '', { title, body: section });
-    return `Opened issue #${(await created.json()).number}.`;
+    const created = await api('POST', '', {
+      title,
+      body: 'Track changes to the Cloudflare Workers contract here. GitHub Actions maintains the latest comparison in a comment below.',
+    });
+    const { number } = await created.json();
+    await api('POST', `/${number}/comments`, { body });
+    return `Opened issue #${number}.`;
   }
-  const from = issue.body?.indexOf(start) ?? -1;
-  const to = issue.body?.indexOf(end) ?? -1;
-  if (from < 0 || to < from || from !== issue.body.lastIndexOf(start) || to !== issue.body.lastIndexOf(end)) {
-    throw new Error(`Check the contract markers on issue #${issue.number} before updating`);
-  }
-  const current = issue.body.slice(from + start.length, to);
-  if (findings(current) === changes) return `Issue #${issue.number} is unchanged.`;
-  const body = issue.body.slice(0, from) + section + issue.body.slice(to + end.length);
-  await api('PATCH', `/${issue.number}`, { body, ...(issue.state === 'closed' && { state: 'open' }) });
-  return `Updated issue #${issue.number}.`;
+
+  const { number } = issue;
+  const comment = await findReport(number);
+  // Existing trackers may have a baseline report in their original description.
+  const current = comment?.report ?? readReport(issue.body, number);
+  if (findings(current) === changes) return `Issue #${number} is unchanged.`;
+
+  // Reopen first so a failed comment write is retried on the next run.
+  if (issue.state === 'closed') await api('PATCH', `/${number}`, { state: 'open' });
+  if (comment) await api('PATCH', `/comments/${comment.id}`, { body });
+  else await api('POST', `/${number}/comments`, { body });
+  return `Updated issue #${number}.`;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

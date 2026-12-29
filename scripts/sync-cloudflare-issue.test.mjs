@@ -4,132 +4,147 @@ import test from 'node:test';
 import { syncCloudflareIssue } from './sync-cloudflare-issue.mjs';
 
 const env = { GH_TOKEN: 'test', GITHUB_REPOSITORY: 'org/repo', GITHUB_API_URL: 'https://api.example.test' };
-const base = 'https://api.example.test/repos/org/repo/issues';
 const upstream = { ...env, GITHUB_REPOSITORY: 'mieweb/cloud' };
-const issueUrl = 'https://api.example.test/repos/mieweb/cloud/issues/40';
-const tracker = { user: { login: 'github-actions[bot]' }, title: 'Review upstream changes to the Cloudflare Workers contract' };
+const bot = { login: 'github-actions[bot]' };
+const tracker = { number: 42, state: 'open', user: bot, title: 'Review upstream changes to the Cloudflare Workers contract' };
 const section = (report) => `<!-- mieweb:cloudflare-contract:start -->\n${report}\n<!-- mieweb:cloudflare-contract:end -->`;
+const issues = (page = 1) => `?state=all&per_page=100&page=${page}`;
+const comments = (number, page = 1) => `/${number}/comments?per_page=100&page=${page}`;
+const next = (items) => Response.json(items, { headers: { Link: '<https://api.example.test/?page=2>; rel="next"' } });
+
+// Match every request in order, including the exact fields we allow a write to change.
+async function run(report, steps, config = env) {
+  const base = `${config.GITHUB_API_URL}/repos/${config.GITHUB_REPOSITORY}/issues`;
+  const result = await syncCloudflareIssue(report, config, async (url, options) => {
+    assert.ok(steps.length, `Unexpected ${options.method} ${url}`);
+    const [method, path, response, expected] = steps.shift();
+    assert.equal(url, base + path);
+    assert.equal(options.method, method);
+    assert.equal(options.headers.Authorization, 'Bearer test');
+    const data = options.body && JSON.parse(options.body);
+    if (typeof expected === 'function') expected(data);
+    else assert.deepEqual(data, expected);
+    return response instanceof Response ? response : Response.json(response);
+  });
+  assert.equal(steps.length, 0, 'Expected more GitHub requests');
+  return result;
+}
 
 test('a blank report requires no credentials or requests', async () => {
   await syncCloudflareIssue(' \n', {}, assert.fail);
   await syncCloudflareIssue('Version 5\n<!-- contract-diff -->\n', {}, assert.fail);
 });
 
-test('create only if no trusted tracker exists, excluding PRs and user copies', async () => {
-  const calls = [];
-  await syncCloudflareIssue('new\n', env, async (url, options) => {
-    calls.push([options.method, url]);
-    assert.equal(options.headers.Authorization, 'Bearer test');
-    if (options.method === 'GET') return Response.json([
+test('exclude PRs and user copies, then create an introductory issue and one managed comment', async () => {
+  const result = await run('new\n', [
+    ['GET', issues(), [
       { ...tracker, body: section('old'), pull_request: {} },
-      { user: { login: 'user' }, author_association: 'NONE', body: section('old') },
+      { ...tracker, user: { login: 'user' }, author_association: 'NONE', body: section('old') },
       { ...tracker, user: { login: 'owner' }, author_association: 'MEMBER', body: section('quoted report') },
       { ...tracker, title: 'other issue', body: section('copied') },
-    ]);
-    assert.equal(JSON.parse(options.body).body, section('new'));
-    return Response.json({ number: 42 });
-  });
-  assert.deepEqual(calls, [['GET', base + '?state=all&per_page=100&page=1'], ['POST', base]]);
+    ]],
+    ['POST', '', { number: 42 }, ({ title, body }) => {
+      assert.equal(title, tracker.title);
+      assert.ok(body.trim());
+      assert.doesNotMatch(body, /mieweb:cloudflare-contract/);
+    }],
+    ['POST', '/42/comments', {}, { body: section('new') }],
+  ]);
+  assert.equal(result, 'Opened issue #42.');
 });
 
-test('prefer an open bot tracker on a later page over a closed one', async () => {
-  const result = await syncCloudflareIssue('new', env, async (url, options) => {
-    if (url.endsWith('page=1')) {
-      return Response.json([{ number: 12, ...tracker, state: 'closed', body: section('old') }], {
-        headers: { Link: `<${base}?page=2>; rel="next"` },
-      });
-    }
-    if (url.endsWith('page=2')) return Response.json([{
-      number: 11, ...tracker, state: 'open',
-      body: 'Review notes\n' + section('old'),
-    }]);
-    assert.equal(options.method, 'PATCH');
-    assert.equal(url, base + '/11');
-    assert.deepEqual(JSON.parse(options.body), { body: 'Review notes\n' + section('new') });
-    return Response.json({});
-  });
+test('prefer an open bot tracker on a later page and migrate a changed legacy report to a comment', async () => {
+  const result = await run('new', [
+    ['GET', issues(), next([{ ...tracker, number: 12, state: 'closed' }])],
+    ['GET', issues(2), [{ ...tracker, number: 11, body: 'Review notes\n' + section('old') }]],
+    ['GET', comments(11), []],
+    ['POST', '/11/comments', {}, { body: section('new') }],
+  ]);
   assert.equal(result, 'Updated issue #11.');
 });
 
 for (const state of ['open', 'closed']) {
-  test(`leave an identical ${state} issue alone`, async () => {
-    await syncCloudflareIssue('same', env, async (_, options) => {
-      assert.equal(options.method, 'GET');
-      return Response.json([{ number: 42, ...tracker, state, body: section('same').replaceAll('\n', '\r\n') }]);
-    });
+  test(`leave an identical ${state} legacy issue alone`, async () => {
+    const body = 'Notes\n' + section('same').replaceAll('\n', '\r\n') + '\nChecklist';
+    const result = await run('same', [
+      ['GET', issues(), [{ ...tracker, state, body }]],
+      ['GET', comments(42), []],
+    ]);
+    assert.equal(result, 'Issue #42 is unchanged.');
   });
 
-  test(`update a changed ${state} issue across pages and preserve notes`, async () => {
-    const calls = [];
-    const notes = (report) => 'Context\n' + section(report) + '\nNotes';
-    await syncCloudflareIssue('new', env, async (url, options) => {
-      calls.push([options.method, url]);
-      if (url.endsWith('page=1')) {
-        return Response.json([], { headers: { Link: `<${base}?page=2>; rel="next"` } });
-      }
-      if (url.endsWith('page=2')) return Response.json([{ number: 42, ...tracker, state, body: notes('old') }]);
-      assert.deepEqual(JSON.parse(options.body), {
-        body: notes('new'), ...(state === 'closed' && { state: 'open' }),
-      });
-      return Response.json({});
-    });
-    assert.deepEqual(calls, [
-      ['GET', base + '?state=all&per_page=100&page=1'],
-      ['GET', base + '?state=all&per_page=100&page=2'],
-      ['PATCH', base + '/42'],
+  test(`update the bot comment on a changed ${state} issue without editing the issue body`, async () => {
+    const result = await run('new', [
+      ['GET', issues(), [{ ...tracker, state, body: section('new') }]],
+      ['GET', comments(42), [{ id: 67, user: bot, body: section('old') }]],
+      ...(state === 'closed' ? [['PATCH', '/42', {}, { state: 'open' }]] : []),
+      ['PATCH', '/comments/67', {}, { body: section('new') }],
     ]);
+    assert.equal(result, 'Updated issue #42.');
   });
 }
 
-test('new versions and run links alone do not reopen an issue', async () => {
+test('new versions and run links alone do not reopen a closed issue', async () => {
   const body = section('v5.0, run 7\n<!-- contract-diff -->\nR2 changed');
-  await syncCloudflareIssue('v5.1, run 8\n<!-- contract-diff -->\nR2 changed', env, async (_, options) => {
-    assert.equal(options.method, 'GET');
-    return Response.json([{ number: 42, ...tracker, state: 'closed', body }]);
-  });
+  const result = await run('v5.1, run 8\n<!-- contract-diff -->\nR2 changed', [
+    ['GET', issues(), [{ ...tracker, state: 'closed', body: 'Checklist' }]],
+    ['GET', comments(42), [{ id: 67, user: bot, body }]],
+  ]);
+  assert.equal(result, 'Issue #42 is unchanged.');
 });
 
-test('an incomplete managed section prevents overwriting issue notes', async () => {
-  const body = '<!-- mieweb:cloudflare-contract:start -->\nNotes';
-  await assert.rejects(syncCloudflareIssue('new', env, async (_, options) => {
-    assert.equal(options.method, 'GET');
-    return Response.json([{ number: 42, ...tracker, state: 'open', body }]);
-  }), /markers on issue #42/);
-});
-
-test('a failed lookup cannot cause a duplicate issue', async () => {
-  await assert.rejects(syncCloudflareIssue('new', env, async (_, options) => {
-    assert.equal(options.method, 'GET');
-    return new Response(null, { status: 403 });
-  }), /HTTP 403/);
-});
-
-test('a configured maintainer issue is read directly and keeps notes outside the report', async () => {
-  const methods = [];
-  const result = await syncCloudflareIssue('new', upstream, async (url, options) => {
-    assert.equal(url, issueUrl); // Never scan other issues that may quote the markers.
-    methods.push(options.method);
-    if (options.method === 'GET') return Response.json({
-      number: 40, state: 'open', user: { login: 'maintainer' }, body: 'Checklist\n' + section('old'),
-    });
-    assert.deepEqual(JSON.parse(options.body), { body: 'Checklist\n' + section('new') });
-    return Response.json({});
-  });
-  assert.deepEqual(methods, ['GET', 'PATCH']);
+test('configured #40 preserves a concurrent checklist edit and ignores foreign comments across pages', async () => {
+  const issue = { number: 40, state: 'open', user: { login: 'maintainer' }, body: '- [ ] Review' };
+  const snapshot = Response.json(issue);
+  const result = await run('new', [
+    ['GET', '/40', snapshot, () => { issue.body = '- [x] Review'; }],
+    ['GET', comments(40), next([
+      { id: 21, user: { login: 'member' }, body: section('new') },
+      { id: 22, user: bot, body: 'Unrelated bot comment' },
+    ])],
+    ['GET', comments(40, 2), [{ id: 23, user: bot, body: section('old') }]],
+    ['PATCH', '/comments/23', {}, { body: section('new') }],
+  ], upstream);
   assert.equal(result, 'Updated issue #40.');
+  assert.equal(issue.body, '- [x] Review');
 });
 
-test('a missing, unmarked or PR tracker fails without creating a duplicate or editing it', async () => {
+test('a configured tracker without a legacy report receives its first comment', async () => {
+  await run('new', [
+    ['GET', '/40', { number: 40, state: 'open', body: null }],
+    ['GET', comments(40), []],
+    ['POST', '/40/comments', {}, { body: section('new') }],
+  ], upstream);
+});
+
+test('malformed bot reports fail without overwriting unrelated content', async () => {
+  for (const body of ['<!-- mieweb:cloudflare-contract:start -->\nNotes', section('old') + '\nNotes']) {
+    await assert.rejects(run('new', [
+      ['GET', issues(), [tracker]],
+      ['GET', comments(42), [{ id: 67, user: bot, body }]],
+    ]), /markers on issue #42/);
+  }
+});
+
+test('an incomplete legacy report cannot trigger a new comment', async () => {
+  await assert.rejects(run('new', [
+    ['GET', issues(), [{ ...tracker, body: '<!-- mieweb:cloudflare-contract:start -->\nNotes' }]],
+    ['GET', comments(42), []],
+  ]), /markers on issue #42/);
+});
+
+test('failed lookups never create duplicates or update the wrong tracker', async () => {
+  await assert.rejects(run('new', [['GET', issues(), new Response(null, { status: 403 })]]), /HTTP 403/);
+  await assert.rejects(run('new', [
+    ['GET', issues(), [tracker]],
+    ['GET', comments(42), new Response(null, { status: 403 })],
+  ]), /HTTP 403/);
   for (const response of [
     new Response(null, { status: 404 }),
-    Response.json({ number: 40, body: null }),
-    Response.json({ number: 40, pull_request: {}, body: section('old') }),
+    { number: 41, body: section('old') },
+    { number: 40, pull_request: {}, body: section('old') },
   ]) {
-    await assert.rejects(syncCloudflareIssue('new', upstream, async (url, options) => {
-      assert.equal(url, issueUrl);
-      assert.equal(options.method, 'GET');
-      return response;
-    }), /HTTP 404|markers on issue #40|Expected tracking issue #40/);
+    await assert.rejects(run('new', [['GET', '/40', response]], upstream), /HTTP 404|Expected tracking issue #40/);
   }
 });
 
