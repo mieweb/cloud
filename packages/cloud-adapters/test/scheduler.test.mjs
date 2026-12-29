@@ -158,3 +158,21 @@ test('invalid triggers fail startup without scheduling earlier triggers', async 
   tick(60_000);
   assert.equal(scheduled.mock.callCount(), 0);
 });
+
+test('only Workers with configured cron jobs require a scheduled handler', async (t) => {
+  const original = worker.scheduled;
+  t.after(() => { worker.scheduled = original; });
+  delete worker.scheduled;
+  for (const crons of [undefined, []]) {
+    const host = await start(crons);
+    host.stop();
+  }
+  await assert.rejects(start('0 12 * * *'), /triggers\.crons must be an array/);
+  for (const value of [undefined, true]) {
+    worker.scheduled = value;
+    await assert.rejects(async () => {
+      const host = await start(['0 12 * * *']);
+      host.stop();
+    }, /triggers\.crons.*scheduled.*handler/);
+  }
+});

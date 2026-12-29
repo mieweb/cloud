@@ -40,9 +40,12 @@ export async function startLocalHost({ config }) {
   const workerMod = await import(mainUrl);
   const handler = workerMod.default ?? workerMod;
   // Validate every trigger before starting any timers, bindings or HTTP listeners.
-  const jobs = typeof handler.scheduled === 'function'
-    ? (wrangler.triggers?.crons ?? []).map(compileTrigger)
-    : [];
+  const crons = wrangler.triggers?.crons ?? [];
+  if (!Array.isArray(crons)) throw new TypeError('[mieweb] triggers.crons must be an array');
+  if (crons.length && typeof handler.scheduled !== 'function') {
+    throw new TypeError('[mieweb] triggers.crons requires a scheduled() handler on the Worker');
+  }
+  const jobs = crons.map(compileTrigger);
 
   // Discover DO classes the worker re-exports (CallSession, SmsConversation…).
   /** @type {Record<string, new (s: any, e: any) => any>} */

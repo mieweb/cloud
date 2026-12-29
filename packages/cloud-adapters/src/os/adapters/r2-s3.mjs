@@ -210,9 +210,11 @@ export async function createS3Bucket(cfg) {
       const failures = [];
       for (let offset = 0; offset < batchable.length; offset += 1000) {
         const Objects = batchable.slice(offset, offset + 1000).map((Key) => ({ Key }));
-        const res = await client.send(
-          new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } }),
-        );
+        const command = new DeleteObjectsCommand({ Bucket, Delete: { Objects, Quiet: true } });
+        const res = await client.send(command).catch((cause) => {
+          if (!failures.length) throw cause;
+          throw new AggregateError(failures, 'S3 delete request failed after per-key errors', { cause });
+        });
         // A successful response may include per-key errors. Finish the remaining batches.
         if (res.Errors?.length) failures.push(...res.Errors);
       }

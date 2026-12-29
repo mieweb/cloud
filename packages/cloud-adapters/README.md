@@ -59,12 +59,16 @@ and continue while `truncated` is true. `delete` accepts a key or an array and
 batches up to 1,000 keys per request. Keys that XML cannot represent are
 deleted individually. The driver collects per-key errors across all
 successful batch responses. Inspect `AggregateError.errors` for their S3 keys
-and error codes. A request-level failure can interrupt the remaining batches.
+and error codes. If a later request interrupts the remaining batches, its
+error is available as `AggregateError.cause`. With no earlier per-key errors,
+the driver propagates the request error directly.
 
 ### Scheduled Workers
 
 On both Node targets, each five-field expression in `triggers.crons` runs in
-UTC. The handler receives the original expression in `controller.cron` and
+UTC. When triggers are configured, the Worker must export a callable
+`scheduled` handler or the host fails at startup. The handler receives the
+original expression in `controller.cron` and
 the timer's scheduled deadline in epoch milliseconds in `controller.scheduledTime`.
 A delayed callback keeps that deadline and resumes at the next future match.
 Wrapped ranges keep their step across boundaries. For example, `NOV-FEB/2`

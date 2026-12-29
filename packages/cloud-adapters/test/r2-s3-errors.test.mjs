@@ -93,6 +93,24 @@ test('delete finishes all batches before reporting per-key failures across batch
   assert.match(requests[2].body, /<Key>k2000<\/Key>/);
 });
 
+test('a failed delete request preserves earlier per-key failures and the request error', async (t) => {
+  const denied = { status: 403, body: '<Error><Code>AccessDenied</Code></Error>' };
+  const { bucket } = await s3(t,
+    { body: '<DeleteResult><Error><Key>k0</Key><Code>InternalError</Code></Error></DeleteResult>' },
+    denied, denied,
+  );
+  const keys = Array.from({ length: 1001 }, (_, i) => `k${i}`);
+  await assert.rejects(bucket.delete(keys), (err) => {
+    assert.ok(err instanceof AggregateError);
+    assert.deepEqual(err.errors, [{ Key: 'k0', Code: 'InternalError' }]);
+    assert.equal(err.cause.name, 'AccessDenied');
+    assert.equal(err.cause.$metadata.httpStatusCode, 403);
+    return true;
+  });
+  // A request failure alone still reaches the caller as the original SDK error.
+  await assert.rejects(bucket.delete(['other']), { name: 'AccessDenied' });
+});
+
 test('delete sends XML-incompatible keys individually and batches the rest', async (t) => {
   const { bucket, requests } = await s3(t, ({ method }) =>
     method === 'DELETE' ? { status: 204 } : { body: '<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>' },
