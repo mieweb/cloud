@@ -25,6 +25,38 @@ Select `--target cloudflare` to use Wrangler. The CLI uses
 in that order. Any target can override its deploy provider with
 `targets.<target>.provider` in `mieweb.jsonc`.
 
+## Access to protected HTTP services
+
+`mieweb login` signs you in to the deployment provider. A deployed app can
+require a separate sign-in through a reverse proxy such as nginx with
+oauth2-proxy or Cloudflare Access.
+
+For example, `mieweb exec billing-api.example.org -- id` on the `mieweb`
+target asks Manager to find a container and run `id`. It never requests
+`https://billing-api.example.org/`. To check browser access, open that URL
+and sign in there. Keep `MIEWEB_OS_TOKEN` and Wrangler credentials out of
+requests to the app.
+
+### Proposed behavior for commands that call a service URL
+
+The CLI does not yet handle proxy sign-in. The proposal in
+[mieweb/opensource-server#563](https://github.com/mieweb/opensource-server/issues/563)
+follows the approach used by [Cloudflare Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/).
+
+- On a `401`, look for `resource_metadata` in the
+  [`WWW-Authenticate` challenge](https://www.rfc-editor.org/rfc/rfc9728.html#section-5).
+  Validate the resource and issuer before starting sign-in. Distinguish a
+  proxy challenge from the app's own response. Avoid suggesting
+  `mieweb login` when the deployment credentials are still valid.
+- Open the system browser for the authorization code flow with PKCE. Over SSH,
+  offer a device code when the server supports it. In unattended runs, report
+  which service needs credentials without opening a browser or waiting for input.
+- Store the proxy grant securely for the intended service, refresh it silently
+  when possible, and ask again when needed. Leave cookies in the browser and
+  preserve the app's own `Authorization` header.
+- Retry only requests that are safe to repeat. For an interrupted upload,
+  check the server's offset before resuming.
+
 ## List running containers
 
 On the default `mieweb` target, run this command from any directory to see
