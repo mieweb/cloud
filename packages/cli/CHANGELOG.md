@@ -1,5 +1,15 @@
 # @mieweb/cli
 
+## 0.9.0
+
+### Patch Changes
+
+- Updated dependencies [5c1fe8f]
+- Updated dependencies [469e705]
+  - @mieweb/cloud-adapters@0.9.0
+  - @mieweb/deploy-contract@0.9.0
+  - @mieweb/deploy-wrangler@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes
