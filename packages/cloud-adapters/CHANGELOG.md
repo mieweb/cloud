@@ -1,5 +1,12 @@
 # @mieweb/cloud-adapters
 
+## 0.9.0
+
+### Minor Changes
+
+- 5c1fe8f: Honor conditional writes, SHA-256 checksums, cache control, bulk deletion and pagination on S3-backed R2 buckets. The S3 driver now requires `@aws-sdk/client-s3` 3.700.0 or newer within v3. Run each configured Worker cron trigger on its UTC schedule.
+- 469e705: Support multi-key text and JSON reads in memory and Valkey, including null entries for missing KV keys. Honor R2 list metadata selection on filesystem and S3. Filesystem callers must now request metadata with `include`. S3 metadata listings require permission to read object headers.
+
 ## 0.8.0
 
 ## 0.7.0
