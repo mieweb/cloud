@@ -1,0 +1,16 @@
+{
+  "name": "ozwell-x11-trial",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "containers": [{
+    "class_name": "OzwellDesktop",
+    "scheduling_policy": "durable_object",
+    "images": { "desktop": { "dockerfile": "./Dockerfile" } }
+  }],
+  "durable_objects": {
+    "bindings": [{ "name": "DESKTOP", "class_name": "OzwellDesktop" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OzwellDesktop"] }],
+  "secrets": { "required": ["OZWELL_COMPUTER_TOKEN"] }
+}
