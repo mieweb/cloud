@@ -2,21 +2,21 @@ import {
   mkdirSync,
   readFileSync,
   writeFileSync,
-  existsSync,
   rmSync,
   statSync,
   readdirSync,
 } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative, sep } from 'node:path';
 import { objectBody } from './r2-body.mjs';
+import { listInclude, listedObject } from './r2-list.mjs';
 
 /**
  * R2 → filesystem-backed object storage adapter.
  *
  * Implements the audited R2 subset: `put(key, value, opts)`,
  * `get(key, opts)` (including `range` reads used for audio streaming),
- * `head(key)`, `delete(key)`, and a basic `list({ prefix })`. Objects are
- * stored as `<root>/<key>` with a sibling `<key>.meta.json` holding
+ * `head(key)`, `delete(key)`, and a basic `list({ prefix, include })`. Objects are
+ * stored as `<root>/<key>` with a sibling `<key>.__meta.json` holding
  * httpMetadata + customMetadata so `get()` can reconstruct an R2Object.
  *
  * Keys may contain `/`; intermediate directories are created on write.
@@ -43,22 +43,22 @@ export function createFsBucket(root) {
   /**
    * Build the metadata shared by head, get, list and put.
    * @param {string} key
-   * @param {Buffer} buf
+   * @param {{ size: number, mtime: Date }} file
    */
-  function toObject(key, buf) {
-    const meta = readMeta(key);
+  function toObject(key, file, meta = readMeta(key)) {
     return {
       key,
-      size: buf.length,
-      etag: `"${buf.length.toString(16)}"`,
-      httpEtag: `"${buf.length.toString(16)}"`,
-      uploaded: existsSync(objPath(key)) ? statSync(objPath(key)).mtime : new Date(),
+      size: file.size,
+      etag: `"${file.size.toString(16)}"`,
+      httpEtag: `"${file.size.toString(16)}"`,
+      uploaded: file.mtime,
       httpMetadata: meta.httpMetadata ?? {},
       customMetadata: meta.customMetadata ?? {},
       /** @param {Headers} headers */
       writeHttpMetadata(headers) {
         const ct = meta.httpMetadata?.contentType;
         if (ct) headers.set('content-type', ct);
+        if (meta.httpMetadata?.cacheControl) headers.set('cache-control', meta.httpMetadata.cacheControl);
       },
     };
   }
@@ -70,7 +70,8 @@ export function createFsBucket(root) {
      */
     async get(key, opts) {
       const p = objPath(key);
-      if (!existsSync(p) || statSync(p).isDirectory()) return null;
+      const file = statSync(p, { throwIfNoEntry: false });
+      if (!file?.isFile()) return null;
       let buf = readFileSync(p);
       const range = opts?.range;
       if (range && typeof range.offset === 'number') {
@@ -79,14 +80,13 @@ export function createFsBucket(root) {
           typeof range.length === 'number' ? start + range.length : buf.length;
         buf = buf.subarray(start, end);
       }
-      return { ...toObject(key, buf), ...objectBody(buf) };
+      return { ...toObject(key, { size: buf.length, mtime: file.mtime }), ...objectBody(buf) };
     },
 
     /** @param {string} key */
     async head(key) {
-      const p = objPath(key);
-      if (!existsSync(p) || statSync(p).isDirectory()) return null;
-      return toObject(key, readFileSync(p));
+      const file = statSync(objPath(key), { throwIfNoEntry: false });
+      return file?.isFile() ? toObject(key, file) : null;
     },
 
     /**
@@ -106,7 +106,7 @@ export function createFsBucket(root) {
           customMetadata: opts?.customMetadata ?? {},
         }),
       );
-      return toObject(key, buf);
+      return toObject(key, statSync(p));
     },
 
     /** @param {string} key */
@@ -115,14 +115,18 @@ export function createFsBucket(root) {
       rmSync(metaPath(key), { force: true });
     },
 
-    /** @param {{ prefix?: string }} [opts] */
+    /** @param {{ prefix?: string, include?: ('httpMetadata' | 'customMetadata')[] }} [opts] */
     async list(opts) {
+      const include = listInclude(opts?.include);
       const prefix = opts?.prefix ?? '';
       const objects = [];
       for (const key of walk(root, root)) {
         if (key.endsWith('.__meta.json')) continue;
         if (!key.startsWith(prefix)) continue;
-        objects.push(toObject(key, readFileSync(objPath(key))));
+        const file = statSync(objPath(key), { throwIfNoEntry: false });
+        if (!file?.isFile()) continue;
+        const object = toObject(key, file, include.size ? readMeta(key) : {});
+        objects.push(listedObject(object, include));
       }
       return { objects, truncated: false, delimitedPrefixes: [] };
     },
@@ -140,7 +144,7 @@ function walk(dir, root) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...walk(full, root));
-    else out.push(full.slice(root.length + 1));
+    else out.push(relative(root, full).split(sep).join('/'));
   }
   return out;
 }

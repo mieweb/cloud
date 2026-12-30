@@ -1,4 +1,5 @@
 import { objectBody } from '../../adapters/r2-body.mjs';
+import { listInclude, listedObject } from '../../adapters/r2-list.mjs';
 
 /**
  * @typedef {object} S3PutOptions
@@ -58,11 +59,9 @@ export async function createS3Bucket(cfg) {
       try {
         await client.send(new CreateBucketCommand({ Bucket }));
       } catch (err) {
-        // Another process may have created it concurrently; ignore.
-        if (!String(err?.name).match(/BucketAlreadyOwnedByYou|BucketAlreadyExists/)) {
-          // Surface only genuinely unexpected failures.
-          if (err?.$metadata?.httpStatusCode !== 409) throw err;
-        }
+        // Another process may have created it concurrently.
+        const exists = err instanceof Error && /BucketAlreadyOwnedByYou|BucketAlreadyExists/.test(err.name);
+        if (!exists && httpStatus(err) !== 409) throw err;
       }
     }
   }
@@ -74,10 +73,13 @@ export async function createS3Bucket(cfg) {
    */
   function toObject(key, size, info) {
     const etag = info.ETag ?? `"${size.toString(16)}"`;
+    /** @type {{ contentType?: string, cacheControl?: string }} */
     const httpMetadata = {};
     if (info.ContentType) httpMetadata.contentType = info.ContentType;
     if (info.CacheControl) httpMetadata.cacheControl = info.CacheControl;
     // Multipart checksums carry a "-partCount" suffix and do not hash the whole object.
+    // Workers v5 types the global Buffer constructor as any. Keep the decoded bytes typed.
+    /** @type {import('node:buffer').Buffer | undefined} */
     const digest = info.ChecksumSHA256 && !info.ChecksumSHA256.includes('-')
       ? Buffer.from(info.ChecksumSHA256, 'base64')
       : undefined;
@@ -132,7 +134,7 @@ export async function createS3Bucket(cfg) {
         const res = await client.send(new HeadObjectCommand({ ...input, ChecksumMode: 'ENABLED' }))
           .catch((err) => {
             // Reading a KMS checksum can require privileges that metadata alone doesn't.
-            if (err?.$metadata?.httpStatusCode !== 403) throw err;
+            if (httpStatus(err) !== 403) throw err;
             return client.send(new HeadObjectCommand(input));
           });
         return toObject(key, Number(res.ContentLength ?? 0), res);
@@ -149,7 +151,7 @@ export async function createS3Bucket(cfg) {
      */
     async put(key, value, opts) {
       for (const option of ['md5', 'sha1', 'sha384', 'sha512', 'ssecKey']) {
-        if (opts?.[option] !== undefined) throw new TypeError(`S3 put does not support ${option}`);
+        if (opts && Reflect.get(opts, option) !== undefined) throw new TypeError(`S3 put does not support ${option}`);
       }
       const condition = putCondition(opts?.onlyIf);
       const metadata = opts?.httpMetadata;
@@ -189,8 +191,8 @@ export async function createS3Bucket(cfg) {
         return toObject(key, buf.length, { ...info, ETag: res.ETag });
       } catch (err) {
         // R2 returns null on a failed precondition. Propagate retryable 409 conflicts.
-        if (condition && err?.$metadata?.httpStatusCode === 412) return null;
-        if (condition?.IfMatch && err?.name === 'NoSuchKey' && err.$metadata?.httpStatusCode === 404) {
+        if (condition && httpStatus(err) === 412) return null;
+        if (condition?.IfMatch && err instanceof Error && err.name === 'NoSuchKey' && httpStatus(err) === 404) {
           return null;
         }
         throw err;
@@ -208,6 +210,7 @@ export async function createS3Bucket(cfg) {
         if (invalidXml.test(key)) await deleteKey(key);
         else batchable.push(key);
       }
+      /** @type {NonNullable<import('@aws-sdk/client-s3').DeleteObjectsCommandOutput['Errors']>} */
       const failures = [];
       for (let offset = 0; offset < batchable.length; offset += 1000) {
         const Objects = batchable.slice(offset, offset + 1000).map((Key) => ({ Key }));
@@ -224,8 +227,14 @@ export async function createS3Bucket(cfg) {
       }
     },
 
-    /** @param {{ prefix?: string, limit?: number, cursor?: string, delimiter?: string, startAfter?: string }} [opts] */
+    /**
+     * @param {{
+     *   prefix?: string, limit?: number, cursor?: string, delimiter?: string,
+     *   startAfter?: string, include?: ('httpMetadata' | 'customMetadata')[]
+     * }} [opts]
+     */
     async list(opts) {
+      const include = listInclude(opts?.include);
       const res = await client.send(
         new ListObjectsV2Command({
           Bucket,
@@ -239,8 +248,33 @@ export async function createS3Bucket(cfg) {
       if (res.IsTruncated && !res.NextContinuationToken) {
         throw new Error('S3 returned a truncated page without a continuation token');
       }
+      const contents = res.Contents ?? [];
+      const objects = [];
+      // ListObjectsV2 omits both metadata groups. Bound the extra HEAD requests
+      // and retain S3 order even if individual lookups finish out of order.
+      const batchSize = 8;
+      for (let i = 0; i < contents.length; i += batchSize) {
+        const batch = await Promise.all(contents.slice(i, i + batchSize).map(async (entry) => {
+          if (!entry.Key) throw new Error('S3 returned a list entry without an object key');
+          let metadata;
+          if (include.size) {
+            try {
+              metadata = await client.send(new HeadObjectCommand({
+                Bucket, Key: entry.Key, IfMatch: entry.ETag,
+              }));
+            } catch (err) {
+              // Don't mix a stale list entry with metadata from a replacement.
+              if (isNotFound(err) || httpStatus(err) === 412) return null;
+              throw err;
+            }
+          }
+          const size = Number(metadata?.ContentLength ?? entry.Size ?? 0);
+          return listedObject(toObject(entry.Key, size, { ...entry, ...metadata }), include);
+        }));
+        objects.push(...batch.filter((item) => item !== null));
+      }
       return {
-        objects: (res.Contents ?? []).map((o) => toObject(o.Key, Number(o.Size ?? 0), o)),
+        objects,
         delimitedPrefixes: (res.CommonPrefixes ?? []).map((p) => p.Prefix),
         truncated: Boolean(res.IsTruncated),
         ...(res.IsTruncated && { cursor: res.NextContinuationToken }),
@@ -312,20 +346,32 @@ function rangeHeader(range) {
   return `bytes=${start}-`;
 }
 
-/** @param {any} err */
-function isNotFound(err) {
-  const code = err?.$metadata?.httpStatusCode;
-  return code === 404 || err?.name === 'NoSuchKey' || err?.name === 'NotFound';
+/** @param {unknown} err */
+function httpStatus(err) {
+  if (!err || typeof err !== 'object' || !('$metadata' in err)) return;
+  const metadata = err.$metadata;
+  if (metadata && typeof metadata === 'object' && 'httpStatusCode' in metadata) {
+    return metadata.httpStatusCode;
+  }
 }
 
-/** Read an AWS SDK v3 stream / web stream / Node Readable fully into a Buffer. */
+/** @param {unknown} err */
+function isNotFound(err) {
+  if (err instanceof Error && err.name === 'NoSuchBucket') return false;
+  return httpStatus(err) === 404 || (err instanceof Error && (err.name === 'NoSuchKey' || err.name === 'NotFound'));
+}
+
+/**
+ * Read an AWS SDK v3 stream / web stream / Node Readable fully into a Buffer.
+ * @param {import('@aws-sdk/client-s3').GetObjectCommandOutput['Body'] | ReadableStream | import('node:stream').Readable} body
+ */
 async function streamToBuffer(body) {
   if (!body) return Buffer.alloc(0);
   // AWS SDK v3 attaches transformToByteArray on Node/browser streams.
-  if (typeof body.transformToByteArray === 'function') {
+  if ('transformToByteArray' in body) {
     return Buffer.from(await body.transformToByteArray());
   }
-  if (body instanceof ReadableStream || typeof body.getReader === 'function') {
+  if ('getReader' in body) {
     const reader = body.getReader();
     const chunks = [];
     // eslint-disable-next-line no-constant-condition

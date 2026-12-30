@@ -25,6 +25,15 @@ test('HEAD retries without checksum mode only on permission errors', async (t) =
   ]);
 });
 
+test('GET distinguishes missing buckets from missing objects', async (t) => {
+  const { bucket } = await s3(t,
+    { status: 404, body: '<Error><Code>NoSuchBucket</Code></Error>' },
+    { status: 404, body: '<Error><Code>NoSuchKey</Code></Error>' },
+  );
+  await assert.rejects(bucket.get('key'), { name: 'NoSuchBucket' });
+  assert.equal(await bucket.get('key'), null);
+});
+
 test('conditional PUT distinguishes missing keys from bucket, unknown, and conflict errors', async (t) => {
   const missing = { status: 404, body: '<Error><Code>NoSuchKey</Code></Error>' };
   const { bucket } = await s3(t,

@@ -1,6 +1,6 @@
 /**
  * Only get() adds a body. Keep its inferred type separate from metadata-only reads.
- * @param {Buffer} buf
+ * @param {Buffer<ArrayBuffer>} buf
  */
 export function objectBody(buf) {
   return {

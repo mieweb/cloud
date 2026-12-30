@@ -83,13 +83,19 @@ async function checkBucket(r2) {
     assert.deepEqual(Buffer.from(result.checksums.sha256), Buffer.from(options.sha256));
   }
   await assert.rejects(r2.put('docs/b.txt', 'b', options)); // digest belongs to 'a'
-  await r2.put('docs/b.txt', 'b');
-  const first = await r2.list({ prefix: 'docs/', limit: 1 });
+  await r2.put('docs/b.txt', 'b', { customMetadata: { owner: 'bob' } });
+  const first = await r2.list({ prefix: 'docs/', limit: 1, include: ['httpMetadata'] });
   assert.equal(first.truncated, true);
   assert.deepEqual(first.objects.map((o) => o.key), ['docs/a.txt']);
-  const second = await r2.list({ prefix: 'docs/', limit: 1, cursor: first.cursor });
+  assert.equal(first.objects[0].httpMetadata.cacheControl, 'no-store');
+  assert.deepEqual(first.objects[0].customMetadata, {});
+  const second = await r2.list({
+    prefix: 'docs/', limit: 1, cursor: first.cursor, include: ['customMetadata'],
+  });
   assert.equal(second.truncated, false);
   assert.deepEqual(second.objects.map((o) => o.key), ['docs/b.txt']);
+  assert.deepEqual(second.objects[0].customMetadata, { owner: 'bob' });
+  assert.deepEqual(second.objects[0].httpMetadata, {});
 
   await r2.delete(['docs/a.txt', 'docs/b.txt']);
   assert.equal(await r2.head('docs/a.txt'), null);

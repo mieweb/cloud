@@ -20,9 +20,13 @@ function signatures({ checker, source, drivers }) {
   }
   // Method signatures often refer to a named type without expanding its fields.
   for (const name of [
-    'ExportedHandler', 'D1Result', 'D1Meta', 'R2Range', 'R2Conditional', 'R2HTTPMetadata', 'R2Checksums',
-    'KVNamespacePutOptions', 'QueueSendOptions', 'QueueSendBatchOptions', 'QueueRetryOptions',
-    'DurableObjectListOptions', 'VectorizeQueryOptions', 'VectorizeVector',
+    'ExportedHandler', 'CloudflareAccessContext', 'Tracing', 'Span',
+    'D1Result', 'D1Meta',
+    'R2Range', 'R2Conditional', 'R2HTTPMetadata', 'R2Checksums', 'R2StringChecksums',
+    'KVNamespacePutOptions', 'KVNamespaceGetWithMetadataResult',
+    'QueueSendOptions', 'QueueSendBatchOptions', 'QueueRetryOptions',
+    'DurableObjectListOptions', 'DurableObjectAbortOptions',
+    'VectorizeQueryOptions', 'VectorizeVector', 'AiWebSearchRequest',
   ]) {
     const symbol = checker.resolveName(name, source, ts.SymbolFlags.Type, false);
     if (symbol) references.set(name, checker.getDeclaredTypeOfSymbol(symbol));

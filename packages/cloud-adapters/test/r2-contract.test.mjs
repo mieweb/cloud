@@ -89,3 +89,50 @@ test('S3 head and full get request the stored SHA-256 checksum', async (t) => {
   }
   assert.deepEqual(requests.map((req) => req.method), ['HEAD', 'GET']);
 });
+
+const httpMetadata = { contentType: 'text/plain', cacheControl: 'no-store' };
+const customMetadata = { owner: 'alice' };
+
+async function checkListMetadata(bucket) {
+  for (const include of [undefined, [], ['customMetadata'], ['httpMetadata'], ['httpMetadata', 'customMetadata']]) {
+    const { objects } = await bucket.list({ prefix: 'docs/', include });
+    assert.deepEqual(objects.map(({ key, size }) => [key, size]), [['docs/a', 4]]);
+    const [item] = objects;
+    assert.deepEqual(item.customMetadata, include?.includes('customMetadata') ? customMetadata : {});
+    const headers = new Headers();
+    item.writeHttpMetadata(headers);
+    if (include?.includes('httpMetadata')) {
+      assert.deepEqual(item.httpMetadata, httpMetadata);
+      assert.equal(headers.get('content-type'), 'text/plain');
+      assert.equal(headers.get('cache-control'), 'no-store');
+    } else {
+      assert.deepEqual(item.httpMetadata, {});
+      assert.deepEqual([...headers], []);
+    }
+  }
+  await assert.rejects(bucket.list({ include: ['invalid'] }), RangeError);
+}
+
+test('Filesystem list returns only the requested R2 metadata', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'r2-contract-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bucket = createFsBucket(dir);
+  await bucket.put('docs/a', 'data', { httpMetadata, customMetadata });
+  await bucket.put('other', 'unrelated');
+  await checkListMetadata(bucket);
+  assert.deepEqual((await bucket.head('docs/a')).customMetadata, customMetadata);
+});
+
+test('S3 list fetches metadata only when requested, with one HEAD per object', async (t) => {
+  const { bucket, requests } = await s3(t, ({ method }) => method === 'GET' ? {
+    body: '<ListBucketResult><Contents><Key>docs/a</Key><Size>4</Size><ETag>"v1"</ETag></Contents></ListBucketResult>',
+  } : {
+    headers: { 'content-type': 'text/plain', 'cache-control': 'no-store', 'x-amz-meta-owner': 'alice' },
+  });
+  await checkListMetadata(bucket);
+  assert.deepEqual(requests.map(({ method }) => method), ['GET', 'GET', 'GET', 'HEAD', 'GET', 'HEAD', 'GET', 'HEAD']);
+  for (const { headers, url } of requests.filter(({ method }) => method === 'HEAD')) {
+    assert.equal(url.pathname, '/test/docs/a');
+    assert.equal(headers['if-match'], '"v1"');
+  }
+});
