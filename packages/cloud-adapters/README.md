@@ -77,7 +77,8 @@ already exists, the call returns `null` and leaves its body and metadata intact.
 
 The filesystem driver uses exclusive file creation to pick one winner among
 concurrent create-only writes. It rejects other write conditions, including
-ETag comparisons and date checks. Unconditional writes still replace objects.
+ETag comparisons and date checks. Unconditional writes still replace objects,
+including when `onlyIf` is empty or its ETag fields are `undefined`.
 The data and metadata remain separate files, so an I/O failure can leave an
 incomplete object.
 

@@ -142,7 +142,10 @@ test('Filesystem create-only propagates write errors and validates metadata befo
 test('Filesystem puts without preconditions still replace existing objects', async (t) => {
   const bucket = createFsBucket(await fsRoot(t));
   await bucket.put('job', 'first', { onlyIf: new Headers({ 'If-None-Match': '*' }) });
-  for (const onlyIf of [undefined, {}, new Headers({ 'Content-Type': 'text/plain' })]) {
+  for (const onlyIf of [
+    undefined, {}, { etagMatches: undefined }, { etagDoesNotMatch: undefined },
+    new Headers({ 'Content-Type': 'text/plain' }),
+  ]) {
     const written = await bucket.put('job', 'replacement', { onlyIf });
     assert.equal(written.size, 'replacement'.length);
   }

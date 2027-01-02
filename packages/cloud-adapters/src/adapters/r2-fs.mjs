@@ -14,7 +14,7 @@ import { listInclude, listedObject } from './r2-list.mjs';
 /** @typedef {ArrayBuffer|ArrayBufferView|string|ReadableStream|Blob} FsPutValue */
 /**
  * @typedef {object} FsPutOptions
- * @property {{ etagDoesNotMatch: '*', etagMatches?: never } | Headers} [onlyIf]
+ * @property {{ etagDoesNotMatch?: '*', etagMatches?: never } | Headers} [onlyIf]
  * @property {Record<string, string>} [httpMetadata]
  * @property {Record<string, string>} [customMetadata]
  */
@@ -32,7 +32,7 @@ function createOnly(onlyIf) {
     && onlyIf.etagMatches === undefined
     && !('uploadedAfter' in onlyIf || 'uploadedBefore' in onlyIf)
     && Object.keys(onlyIf).every((key) => key === 'etagDoesNotMatch' || key === 'etagMatches')) {
-    if (!('etagDoesNotMatch' in onlyIf)) return false;
+    if (onlyIf.etagDoesNotMatch === undefined) return false;
     if (onlyIf.etagDoesNotMatch === '*') return true;
   }
   throw new TypeError('Filesystem PUT only supports If-None-Match: *');
@@ -121,7 +121,7 @@ export function createFsBucket(root) {
      * @overload
      * @param {string} key
      * @param {FsPutValue} value
-     * @param {FsPutOptions & { onlyIf?: never }} [opts]
+     * @param {FsPutOptions & { onlyIf?: { etagDoesNotMatch?: never, etagMatches?: never } }} [opts]
      * @returns {Promise<ReturnType<typeof toObject>>}
      */
     /**
