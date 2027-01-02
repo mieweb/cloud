@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { Worker } from 'node:worker_threads';
 
 import { createFsBucket } from '../src/adapters/r2-fs.mjs';
-import { checkContract } from '../test-support/contract.mjs';
 import { s3 } from '../test-support/s3.mjs';
 
 const expected = { returnedNull: true, stored: 'first' };
@@ -44,11 +45,111 @@ test('S3 create-only replay returns null and preserves the first value', async (
   ]);
 });
 
-test('Filesystem create-only replay returns null and preserves the first value', async (t) => {
+async function fsRoot(t) {
   const dir = await mkdtemp(join(tmpdir(), 'r2-contract-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const actual = await replay(createFsBucket(dir));
-  checkContract(t, actual, expected, { returnedNull: false, stored: 'replacement' });
+  return dir;
+}
+
+test('Filesystem create-only replay returns null and preserves the first value', async (t) => {
+  assert.deepEqual(await replay(createFsBucket(await fsRoot(t))), expected);
+});
+
+test('Filesystem treats an undefined If-Match as absent on a create-only write', async (t) => {
+  const bucket = createFsBucket(await fsRoot(t));
+  const onlyIf = { etagDoesNotMatch: '*', etagMatches: undefined };
+  assert.equal((await bucket.put('job', 'first', { onlyIf })).key, 'job');
+  assert.equal(await bucket.put('job', 'replacement', { onlyIf }), null);
+  assert.equal(await (await bucket.get('job')).text(), 'first');
+});
+
+test('Filesystem concurrent create-only writes preserve the winning body and metadata', async (t) => {
+  const root = await fsRoot(t);
+  const bucket = createFsBucket(root);
+  const writers = ['object', 'headers', 'alternateHeaders', 'inherited', 'nonEnumerable'];
+  const keys = Array.from({ length: 8 }, (_, i) => `jobs/${i}`);
+  const barrier = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+  const workers = [];
+  try {
+    for (const writer of writers) {
+      workers.push(new Worker(new URL('../test-support/r2-fs-writer.mjs', import.meta.url), {
+        workerData: { root, writer, keys, barrier, count: writers.length },
+      }));
+    }
+    const signal = AbortSignal.timeout(15_000);
+    const results = await Promise.all(workers.map(async (worker) => {
+      const [writes] = await once(worker, 'message', { signal });
+      return writes;
+    }));
+    for (const [i, key] of keys.entries()) {
+      const winners = results.map((writes) => writes[i]).filter((result) => result !== null);
+      assert.equal(winners.length, 1, key);
+      const [winner] = winners;
+      const saved = await bucket.get(key);
+      assert.equal(await saved.text(), `body-${winner}`);
+      assert.deepEqual(saved.httpMetadata, { contentType: `text/type-${winner}` });
+      assert.deepEqual(saved.customMetadata, { writer: winner });
+    }
+  } finally {
+    await Promise.all(workers.map((worker) => worker.terminate()));
+  }
+});
+
+test('Filesystem create-only propagates a directory collision and preserves nested keys', async (t) => {
+  const bucket = createFsBucket(await fsRoot(t));
+  await bucket.put('jobs/new', 'nested');
+  await assert.rejects(bucket.put('jobs', 'replacement', { onlyIf: { etagDoesNotMatch: '*' } }), {
+    code: 'EEXIST',
+  });
+  assert.equal(await bucket.head('jobs'), null);
+  assert.equal(await (await bucket.get('jobs/new')).text(), 'nested');
+});
+
+test('Filesystem rejects unsupported conditions before changing the object', async (t) => {
+  const bucket = createFsBucket(await fsRoot(t));
+  await bucket.put('job', 'first', { httpMetadata, customMetadata });
+  for (const onlyIf of [
+    { etagMatches: '*' }, { etagDoesNotMatch: 'v1' }, { uploadedBefore: new Date() },
+    { etagDoesNotMatch: '*', uploadedAfter: new Date() },
+    { etagMatches: 'v1', etagDoesNotMatch: '*' },
+    Object.create({ uploadedAfter: new Date() }),
+    Object.defineProperty({ etagDoesNotMatch: '*' }, 'etagMatches', { value: 'v1' }),
+    { 'If-None-Match': '*' },
+    new Headers({ 'If-Match': '*' }), new Headers({ 'If-None-Match': '"v1"' }),
+    new Headers({ 'If-Modified-Since': new Date(0).toUTCString() }),
+    new Headers({ 'If-None-Match': '*', 'If-Unmodified-Since': new Date(0).toUTCString() }),
+    { has: () => true }, { get: () => '*' },
+  ]) {
+    await assert.rejects(bucket.put('job', 'replacement', { onlyIf }), TypeError);
+  }
+  const saved = await bucket.get('job');
+  assert.equal(await saved.text(), 'first');
+  assert.deepEqual(saved.httpMetadata, httpMetadata);
+  assert.deepEqual(saved.customMetadata, customMetadata);
+});
+
+test('Filesystem create-only propagates write errors and validates metadata before claiming a key', async (t) => {
+  const bucket = createFsBucket(await fsRoot(t));
+  const onlyIf = { etagDoesNotMatch: '*' };
+  const invalid = {};
+  invalid.circular = invalid;
+  await assert.rejects(bucket.put('job', 'first', { onlyIf, customMetadata: invalid }), TypeError);
+  assert.equal(await bucket.head('job'), null);
+  await bucket.put('job', 'first', { onlyIf });
+  await assert.rejects(bucket.put('job/child', 'replacement', { onlyIf }));
+});
+
+test('Filesystem puts without preconditions still replace existing objects', async (t) => {
+  const bucket = createFsBucket(await fsRoot(t));
+  await bucket.put('job', 'first', { onlyIf: new Headers({ 'If-None-Match': '*' }) });
+  for (const onlyIf of [
+    undefined, {}, { etagMatches: undefined }, { etagDoesNotMatch: undefined },
+    new Headers({ 'Content-Type': 'text/plain' }),
+  ]) {
+    const written = await bucket.put('job', 'replacement', { onlyIf });
+    assert.equal(written.size, 'replacement'.length);
+  }
+  assert.equal(await (await bucket.get('job')).text(), 'replacement');
 });
 
 test('S3 If-Match on a missing key returns null', async (t) => {
@@ -114,9 +215,7 @@ async function checkListMetadata(bucket) {
 }
 
 test('Filesystem list returns only the requested R2 metadata', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'r2-contract-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const bucket = createFsBucket(dir);
+  const bucket = createFsBucket(await fsRoot(t));
   await bucket.put('docs/a', 'data', { httpMetadata, customMetadata });
   await bucket.put('other', 'unrelated');
   await checkListMetadata(bucket);

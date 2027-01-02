@@ -8,7 +8,35 @@ import {
 } from 'node:fs';
 import { join, dirname, relative, sep } from 'node:path';
 import { objectBody } from './r2-body.mjs';
+import { isHeaders } from './r2-headers.mjs';
 import { listInclude, listedObject } from './r2-list.mjs';
+
+/** @typedef {ArrayBuffer|ArrayBufferView|string|ReadableStream|Blob} FsPutValue */
+/**
+ * @typedef {object} FsPutOptions
+ * @property {{ etagDoesNotMatch?: '*', etagMatches?: never } | Headers} [onlyIf]
+ * @property {Record<string, string>} [httpMetadata]
+ * @property {Record<string, string>} [customMetadata]
+ */
+
+/** @param {FsPutOptions['onlyIf']} onlyIf */
+function createOnly(onlyIf) {
+  if (onlyIf === undefined) return false;
+  if (isHeaders(onlyIf)) {
+    if (!onlyIf.has('if-match') && !onlyIf.has('if-modified-since') && !onlyIf.has('if-unmodified-since')) {
+      const none = onlyIf.get('if-none-match');
+      if (none == null) return false;
+      if (none === '*') return true;
+    }
+  } else if (onlyIf && typeof onlyIf === 'object' && !Array.isArray(onlyIf)
+    && onlyIf.etagMatches === undefined
+    && !('uploadedAfter' in onlyIf || 'uploadedBefore' in onlyIf)
+    && Object.keys(onlyIf).every((key) => key === 'etagDoesNotMatch' || key === 'etagMatches')) {
+    if (onlyIf.etagDoesNotMatch === undefined) return false;
+    if (onlyIf.etagDoesNotMatch === '*') return true;
+  }
+  throw new TypeError('Filesystem PUT only supports If-None-Match: *');
+}
 
 /**
  * R2 → filesystem-backed object storage adapter.
@@ -90,22 +118,44 @@ export function createFsBucket(root) {
     },
 
     /**
+     * @overload
      * @param {string} key
-     * @param {ArrayBuffer|ArrayBufferView|string|ReadableStream|Blob} value
-     * @param {{ httpMetadata?: Record<string, string>, customMetadata?: Record<string, string> }} [opts]
+     * @param {FsPutValue} value
+     * @param {FsPutOptions & { onlyIf?: { etagDoesNotMatch?: never, etagMatches?: never } }} [opts]
+     * @returns {Promise<ReturnType<typeof toObject>>}
+     */
+    /**
+     * @overload
+     * @param {string} key
+     * @param {FsPutValue} value
+     * @param {FsPutOptions} [opts]
+     * @returns {Promise<ReturnType<typeof toObject> | null>}
+     */
+    /**
+     * @param {string} key
+     * @param {FsPutValue} value
+     * @param {FsPutOptions} [opts]
      */
     async put(key, value, opts) {
+      const exclusive = createOnly(opts?.onlyIf);
       const p = objPath(key);
-      mkdirSync(dirname(p), { recursive: true });
       const buf = await toBuffer(value);
-      writeFileSync(p, buf);
-      writeFileSync(
-        metaPath(key),
-        JSON.stringify({
-          httpMetadata: opts?.httpMetadata ?? {},
-          customMetadata: opts?.customMetadata ?? {},
-        }),
-      );
+      const metadata = JSON.stringify({
+        httpMetadata: opts?.httpMetadata ?? {},
+        customMetadata: opts?.customMetadata ?? {},
+      });
+      mkdirSync(dirname(p), { recursive: true });
+      // Claim the key in one filesystem operation, even across bucket instances.
+      try {
+        writeFileSync(p, buf, { flag: exclusive ? 'wx' : 'w' });
+      } catch (error) {
+        // A prefix directory can also collide. Only a file represents an
+        // existing object, just as in head() and get().
+        if (exclusive && error instanceof Error && 'code' in error && error.code === 'EEXIST'
+          && statSync(p, { throwIfNoEntry: false })?.isFile()) return null;
+        throw error;
+      }
+      writeFileSync(metaPath(key), metadata);
       return toObject(key, statSync(p));
     },
 
@@ -149,7 +199,7 @@ function walk(dir, root) {
   return out;
 }
 
-/** @param {ArrayBuffer|ArrayBufferView|string|ReadableStream|Blob} value */
+/** @param {FsPutValue} value */
 async function toBuffer(value) {
   if (typeof value === 'string') return Buffer.from(value, 'utf8');
   if (value instanceof ArrayBuffer) return Buffer.from(value);
