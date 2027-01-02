@@ -77,7 +77,27 @@ The report shows changes to members and overloads on the types in the adapter ma
 
 Scheduled runs target [issue #40](https://github.com/mieweb/cloud/issues/40) by number and maintain one GitHub Actions comment. The description and maintainer comments stay untouched. The original comparison in the description serves as the baseline until findings change. Closing the issue acknowledges the current findings. New findings reopen it. Version changes alone and empty reports leave the issue alone. Repositories without a configured issue reuse an Actions-created tracker with the expected title or create one if none exists.
 
-Pull requests that change the check, root manifest, lockfile or reviewed map get a read-only preview. Manual runs also preview by default. To publish a report manually, run the workflow on the default branch with `publish_issue` enabled. [Issue #39](https://github.com/mieweb/cloud/issues/39) tracks the separate monthly check for runtime behavior that declarations cannot show.
+Pull requests that change the check, root manifest, lockfile or reviewed map get a read-only preview. Manual runs also preview by default. To publish a report manually, run the workflow on the default branch with `publish_issue` enabled.
+
+## Monthly runtime comparison
+
+The [runtime watch](../../../.github/workflows/cloudflare-runtime.yml) runs on the first day of each month at 13:37 UTC. Its [Worker](../../../scripts/cloudflare-runtime/worker.mjs) executes the same nine probes on local workerd, Node with local drivers and Node with the self-hosted drivers backed by disposable libSQL, MinIO and Valkey services. Pull requests that change the watch get a read-only preview. Manual runs preview by default. Only scheduled runs and manual runs with `publish_issue` enabled on the default branch can update the separate runtime tracker.
+
+Use Node 22.19+ on the 22 line or a current Node 24, pnpm and a local Docker daemon with Compose 2.24.4 or later. From the root, run `pnpm install --frozen-lockfile`, then `pnpm check:cloudflare-runtime`. To save the Markdown report and full synthetic observations, use `pnpm check:cloudflare-runtime report.md results.json`. The workflow retains both files for 31 days.
+
+The runner installs `wrangler@latest` with lifecycle scripts disabled in a temporary directory and uses its own Miniflare and workerd dependencies. The comparison records all three versions and uses the test Worker's fixed `2025-01-01` compatibility date and `nodejs_compat` flag. Every target runs in a fresh process with synthetic data. The self-hosted target gets its own Compose project, loopback ports and volumes. A failed startup, missing target or missing event fails the run. No account credentials or deployed resources are required.
+
+| Coverage | Observations and limits |
+| --- | --- |
+| R2 | Create-only replay, SHA-256 validation and retrieval, two pages, single and batch deletion. Filesystem currently ignores digests and pagination and rejects batch deletion. |
+| D1, KV and Queues | D1 writes, query rows and raw column names, KV pages, send metrics and actual queue delivery. Both Node targets omit column names and send metrics and return both KV keys in one page. |
+| Scheduled Workers | Cron, scheduled time and availability of `noRetry` for a fixed event. The Node targets use the host's controller factory. The [host tests](../test/host-contract.test.mjs) cover timer dispatch. |
+| Live Cloudflare | Unavailable in this job. Production scheduling, delivery retries and cross-region consistency require deployed resources. The reference uses local simulations of the bindings. |
+| Other services | Durable Objects, Vectorize, Workers AI and Containers remain outside the monthly set. See the [service map](#remaining-gaps) for existing tests and remaining work. |
+
+The [reviewed baseline](../../../scripts/cloudflare-runtime/baseline.json) records workerd results and only the exceptions for each Node target. Unlisted results inherit the reviewed reference. This keeps a change in workerd separate from a change in an adapter. Improvements also count as changes. Review the expected and actual values, reproduce them locally and update the baseline in a PR only after deciding what to accept. The job never edits the baseline, lockfile or compatibility date.
+
+A complete run with changed observations reports them in the job summary and, when publishing is enabled, opens or updates one bot-owned runtime issue. The workflow edits a single comment. Closing the issue acknowledges those findings. Changed findings reopen it. Version changes, new run links, clean runs and identical reruns produce no notification.
 
 ## Updating the contract
 

@@ -13,7 +13,7 @@ const comments = (number, page = 1) => `/${number}/comments?per_page=100&page=${
 const next = (items) => Response.json(items, { headers: { Link: '<https://api.example.test/?page=2>; rel="next"' } });
 
 // Match every request in order, including the exact fields we allow a write to change.
-async function run(report, steps, config = env) {
+async function run(report, steps, config = env, kind = 'contract') {
   const base = `${config.GITHUB_API_URL}/repos/${config.GITHUB_REPOSITORY}/issues`;
   const result = await syncCloudflareIssue(report, config, async (url, options) => {
     assert.ok(steps.length, `Unexpected ${options.method} ${url}`);
@@ -25,7 +25,7 @@ async function run(report, steps, config = env) {
     if (typeof expected === 'function') expected(data);
     else assert.deepEqual(data, expected);
     return response instanceof Response ? response : Response.json(response);
-  });
+  }, kind);
   assert.equal(steps.length, 0, 'Expected more GitHub requests');
   return result;
 }
@@ -91,6 +91,58 @@ test('new versions and run links alone do not reopen a closed issue', async () =
     ['GET', comments(42), [{ id: 67, user: bot, body }]],
   ]);
   assert.equal(result, 'Issue #42 is unchanged.');
+});
+
+const runtimeTracker = { ...tracker, number: 51, title: 'Review Cloudflare Workers runtime compatibility changes' };
+const runtimeSection = (report) => `<!-- mieweb:cloudflare-runtime:start -->\n${report}\n<!-- mieweb:cloudflare-runtime:end -->`;
+const runtimeReport = 'Wrangler 4.1, run 7\n<!-- runtime-diff -->\nR2 expected null, received object';
+
+test('runtime watch skips clean comparisons and rejects malformed input before contacting GitHub', async () => {
+  const sync = (report) => syncCloudflareIssue(report, {}, assert.fail, 'runtime');
+  assert.equal(await sync('Wrangler 4.1\n<!-- runtime-diff -->\n'), 'No Cloudflare runtime changes.');
+  await assert.rejects(sync('<!-- contract-diff -->\nR2 changed'), /single runtime diff delimiter/);
+  await assert.rejects(sync(runtimeReport + '\n<!-- runtime-diff -->'), /single runtime diff delimiter/);
+  await assert.rejects(sync(runtimeSection(runtimeReport)), /Unexpected issue marker/);
+});
+
+test('runtime watch creates its own tracker and an unchanged rerun makes no writes', async () => {
+  const weekly = { ...tracker, number: 40 };
+  const copy = { ...runtimeTracker, number: 39, user: { login: 'maintainer' } };
+  let comment;
+  const created = await run(runtimeReport, [
+    ['GET', issues(), [weekly, copy]],
+    ['POST', '', { number: 51 }, ({ title, body }) => {
+      assert.equal(title, runtimeTracker.title);
+      assert.match(body, /runtime compatibility/);
+    }],
+    ['POST', '/51/comments', {}, ({ body }) => {
+      assert.equal(body, runtimeSection(runtimeReport));
+      comment = { id: 79, user: bot, body };
+    }],
+  ], upstream, 'runtime');
+  assert.equal(created, 'Opened issue #51.');
+
+  for (const state of ['open', 'closed']) {
+    const rerun = await run(runtimeReport.replace('4.1, run 7', '4.2, run 8'), [
+      ['GET', issues(), [weekly, copy, { ...runtimeTracker, state }]],
+      ['GET', comments(51), [comment]],
+    ], upstream, 'runtime');
+    assert.equal(rerun, 'Issue #51 is unchanged.');
+  }
+});
+
+test('changed runtime findings reopen the same tracker and edit only its runtime comment', async () => {
+  const changed = runtimeReport.replace('object', 'exception');
+  const result = await run(changed, [
+    ['GET', issues(), [{ ...runtimeTracker, state: 'closed' }]],
+    ['GET', comments(51), [
+      { id: 78, user: bot, body: section('weekly report') },
+      { id: 79, user: bot, body: runtimeSection(runtimeReport) },
+    ]],
+    ['PATCH', '/51', {}, { state: 'open' }],
+    ['PATCH', '/comments/79', {}, { body: runtimeSection(changed) }],
+  ], upstream, 'runtime');
+  assert.equal(result, 'Updated issue #51.');
 });
 
 test('configured #40 preserves a concurrent checklist edit and ignores foreign comments across pages', async () => {

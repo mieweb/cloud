@@ -1,0 +1,35 @@
+{
+  "versions": {
+    "wrangler": "4.177.0",
+    "miniflare": "5.20261217.1",
+    "workerd": "1.20261217.1"
+  },
+  "compatibilityDate": "2025-01-01",
+  "compatibilityFlags": [
+    "nodejs_compat"
+  ],
+  "workerd": {
+    "r2.createOnly": {"created":true,"replayNull":true,"preserved":true},
+    "r2.sha256": {"put":true,"head":true,"get":true,"rejected":true,"absent":true},
+    "r2.pagination": [{"keys":["page/a"],"truncated":true,"cursor":true},{"keys":["page/b"],"truncated":false,"cursor":false}],
+    "r2.delete": {"single":true,"bulk":"ok","removed":[true,true]},
+    "d1.results": {"inserted":true,"changes":1,"success":true,"rows":[{"id":7,"label":"sample"}],"raw":[["id","label"],[7,"sample"]]},
+    "kv.list": [{"keys":["page/a"],"complete":false,"cursor":true},{"keys":["page/b"],"complete":true,"cursor":false}],
+    "queue.send": {"count":"number","bytes":"number"},
+    "scheduled": {"cron":"* * * * *","scheduledTime":1735689600000,"noRetry":"function"},
+    "queue.delivery": {"queue":"contract-jobs","count":1,"body":true,"id":true,"timestamp":true,"attempts":1,"ack":"function","retry":"function"}
+  },
+  "local": {
+    "r2.sha256": {"put":false,"head":false,"get":false,"rejected":false,"absent":false},
+    "r2.pagination": [{"keys":["page/a","page/b"],"truncated":false,"cursor":false}],
+    "r2.delete": {"single":true,"bulk":"TypeError","removed":[false,false]},
+    "d1.results": {"inserted":true,"changes":1,"success":true,"rows":[{"id":7,"label":"sample"}],"raw":[[7,"sample"]]},
+    "kv.list": [{"keys":["page/a","page/b"],"complete":true,"cursor":false}],
+    "queue.send": {"count":"undefined","bytes":"undefined"}
+  },
+  "mieweb": {
+    "d1.results": {"inserted":true,"changes":1,"success":true,"rows":[{"id":7,"label":"sample"}],"raw":[[7,"sample"]]},
+    "kv.list": [{"keys":["page/a","page/b"],"complete":true,"cursor":false}],
+    "queue.send": {"count":"undefined","bytes":"undefined"}
+  }
+}
