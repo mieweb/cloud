@@ -148,7 +148,10 @@ export function createFsBucket(root) {
       try {
         writeFileSync(p, buf, { flag: exclusive ? 'wx' : 'w' });
       } catch (error) {
-        if (exclusive && error instanceof Error && 'code' in error && error.code === 'EEXIST') return null;
+        // A prefix directory can also collide. Only a file represents an
+        // existing object, just as in head() and get().
+        if (exclusive && error instanceof Error && 'code' in error && error.code === 'EEXIST'
+          && statSync(p, { throwIfNoEntry: false })?.isFile()) return null;
         throw error;
       }
       writeFileSync(metaPath(key), metadata);

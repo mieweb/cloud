@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { Worker } from 'node:worker_threads';
 
 import { createFsBucket } from '../src/adapters/r2-fs.mjs';
 import { s3 } from '../test-support/s3.mjs';
@@ -55,24 +57,44 @@ test('Filesystem create-only replay returns null and preserves the first value',
 
 test('Filesystem concurrent create-only writes preserve the winning body and metadata', async (t) => {
   const root = await fsRoot(t);
-  const headers = new Headers({ 'If-None-Match': '*' });
-  const conditions = [
-    { etagDoesNotMatch: '*' },
-    headers,
-    { get: headers.get.bind(headers), has: headers.has.bind(headers) },
-    Object.create({ etagDoesNotMatch: '*' }),
-    Object.defineProperty({}, 'etagDoesNotMatch', { value: '*' }),
-  ];
-  const writes = conditions.map((onlyIf, i) => createFsBucket(root).put('jobs/new', `body-${i}`, {
-    onlyIf, httpMetadata: { contentType: `text/type-${i}` }, customMetadata: { writer: String(i) },
-  }));
-  const results = await Promise.all(writes);
-  assert.equal(results.filter((item) => item === null).length, conditions.length - 1);
-  const winner = results.findIndex((item) => item !== null);
-  const saved = await createFsBucket(root).get('jobs/new');
-  assert.equal(await saved.text(), `body-${winner}`);
-  assert.deepEqual(saved.httpMetadata, { contentType: `text/type-${winner}` });
-  assert.deepEqual(saved.customMetadata, { writer: String(winner) });
+  const bucket = createFsBucket(root);
+  const writers = ['object', 'headers', 'alternateHeaders', 'inherited', 'nonEnumerable'];
+  const keys = Array.from({ length: 8 }, (_, i) => `jobs/${i}`);
+  const barrier = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+  const workers = [];
+  try {
+    for (const writer of writers) {
+      workers.push(new Worker(new URL('../test-support/r2-fs-writer.mjs', import.meta.url), {
+        workerData: { root, writer, keys, barrier, count: writers.length },
+      }));
+    }
+    const signal = AbortSignal.timeout(15_000);
+    const results = await Promise.all(workers.map(async (worker) => {
+      const [writes] = await once(worker, 'message', { signal });
+      return writes;
+    }));
+    for (const [i, key] of keys.entries()) {
+      const winners = results.map((writes) => writes[i]).filter((result) => result !== null);
+      assert.equal(winners.length, 1, key);
+      const [winner] = winners;
+      const saved = await bucket.get(key);
+      assert.equal(await saved.text(), `body-${winner}`);
+      assert.deepEqual(saved.httpMetadata, { contentType: `text/type-${winner}` });
+      assert.deepEqual(saved.customMetadata, { writer: winner });
+    }
+  } finally {
+    await Promise.all(workers.map((worker) => worker.terminate()));
+  }
+});
+
+test('Filesystem create-only propagates a directory collision and preserves nested keys', async (t) => {
+  const bucket = createFsBucket(await fsRoot(t));
+  await bucket.put('jobs/new', 'nested');
+  await assert.rejects(bucket.put('jobs', 'replacement', { onlyIf: { etagDoesNotMatch: '*' } }), {
+    code: 'EEXIST',
+  });
+  assert.equal(await bucket.head('jobs'), null);
+  assert.equal(await (await bucket.get('jobs/new')).text(), 'nested');
 });
 
 test('Filesystem rejects unsupported conditions before changing the object', async (t) => {
