@@ -69,11 +69,22 @@ extra requests. If an object disappears or its ETag changes before HEAD, the
 driver skips it and preserves the page cursor. Follow `truncated` even on a
 short or empty page.
 
+### Create-only R2 writes
+
+On both filesystem and S3 buckets, pass `onlyIf: { etagDoesNotMatch: '*' }`
+or `onlyIf: new Headers({ 'If-None-Match': '*' })` to `put`. If the key
+already exists, the call returns `null` and leaves its body and metadata intact.
+
+The filesystem driver uses exclusive file creation to pick one winner among
+concurrent create-only writes. It rejects other write conditions, including
+ETag comparisons and date checks. Unconditional writes still replace objects.
+The data and metadata remain separate files, so an I/O failure can leave an
+incomplete object.
+
 ### S3-backed R2 buckets
 
 Use `@aws-sdk/client-s3` 3.700.0 or newer within v3 and an endpoint that enforces
-conditional writes and SHA-256 checksums. The S3 driver supports create-only
-`put` with `onlyIf: { etagDoesNotMatch: '*' }` and replacement with
+conditional writes and SHA-256 checksums. The S3 driver also supports replacement with
 `onlyIf: { etagMatches: etag }`. HTTP 412 returns `null` for a
 conditional write, as does an explicit `NoSuchKey` response to `If-Match`.
 Missing buckets, unclassified 404s, conflicts (HTTP 409) and unsupported
@@ -84,8 +95,7 @@ The driver accepts binary or hexadecimal SHA-256 digests, preserves
 `contentType` and `cacheControl`, and requests stored checksums on HEAD and full
 GET. A 403 on HEAD triggers a metadata-only retry for objects whose checksums
 require extra permissions. The driver rejects PUT requests with MD5, SHA-1,
-SHA-384, SHA-512 or customer-provided encryption keys. The filesystem driver
-still ignores write conditions.
+SHA-384, SHA-512 or customer-provided encryption keys.
 
 `list` passes the opaque cursor from one page to the next. Keep the same prefix
 and continue while `truncated` is true. `delete` accepts a key or an array and

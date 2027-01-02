@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { createFsBucket } from '../src/adapters/r2-fs.mjs';
-import { checkContract } from '../test-support/contract.mjs';
 import { s3 } from '../test-support/s3.mjs';
 
 const expected = { returnedNull: true, stored: 'first' };
@@ -44,11 +43,80 @@ test('S3 create-only replay returns null and preserves the first value', async (
   ]);
 });
 
-test('Filesystem create-only replay returns null and preserves the first value', async (t) => {
+async function fsRoot(t) {
   const dir = await mkdtemp(join(tmpdir(), 'r2-contract-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const actual = await replay(createFsBucket(dir));
-  checkContract(t, actual, expected, { returnedNull: false, stored: 'replacement' });
+  return dir;
+}
+
+test('Filesystem create-only replay returns null and preserves the first value', async (t) => {
+  assert.deepEqual(await replay(createFsBucket(await fsRoot(t))), expected);
+});
+
+test('Filesystem concurrent create-only writes preserve the winning body and metadata', async (t) => {
+  const root = await fsRoot(t);
+  const headers = new Headers({ 'If-None-Match': '*' });
+  const conditions = [
+    { etagDoesNotMatch: '*' },
+    headers,
+    { get: headers.get.bind(headers), has: headers.has.bind(headers) },
+    Object.create({ etagDoesNotMatch: '*' }),
+    Object.defineProperty({}, 'etagDoesNotMatch', { value: '*' }),
+  ];
+  const writes = conditions.map((onlyIf, i) => createFsBucket(root).put('jobs/new', `body-${i}`, {
+    onlyIf, httpMetadata: { contentType: `text/type-${i}` }, customMetadata: { writer: String(i) },
+  }));
+  const results = await Promise.all(writes);
+  assert.equal(results.filter((item) => item === null).length, conditions.length - 1);
+  const winner = results.findIndex((item) => item !== null);
+  const saved = await createFsBucket(root).get('jobs/new');
+  assert.equal(await saved.text(), `body-${winner}`);
+  assert.deepEqual(saved.httpMetadata, { contentType: `text/type-${winner}` });
+  assert.deepEqual(saved.customMetadata, { writer: String(winner) });
+});
+
+test('Filesystem rejects unsupported conditions before changing the object', async (t) => {
+  const bucket = createFsBucket(await fsRoot(t));
+  await bucket.put('job', 'first', { httpMetadata, customMetadata });
+  for (const onlyIf of [
+    { etagMatches: '*' }, { etagDoesNotMatch: 'v1' }, { uploadedBefore: new Date() },
+    { etagDoesNotMatch: '*', uploadedAfter: new Date() },
+    { etagMatches: 'v1', etagDoesNotMatch: '*' },
+    Object.create({ uploadedAfter: new Date() }),
+    Object.defineProperty({ etagDoesNotMatch: '*' }, 'etagMatches', { value: 'v1' }),
+    { 'If-None-Match': '*' },
+    new Headers({ 'If-Match': '*' }), new Headers({ 'If-None-Match': '"v1"' }),
+    new Headers({ 'If-Modified-Since': new Date(0).toUTCString() }),
+    new Headers({ 'If-None-Match': '*', 'If-Unmodified-Since': new Date(0).toUTCString() }),
+    { has: () => true }, { get: () => '*' },
+  ]) {
+    await assert.rejects(bucket.put('job', 'replacement', { onlyIf }), TypeError);
+  }
+  const saved = await bucket.get('job');
+  assert.equal(await saved.text(), 'first');
+  assert.deepEqual(saved.httpMetadata, httpMetadata);
+  assert.deepEqual(saved.customMetadata, customMetadata);
+});
+
+test('Filesystem create-only propagates write errors and validates metadata before claiming a key', async (t) => {
+  const bucket = createFsBucket(await fsRoot(t));
+  const onlyIf = { etagDoesNotMatch: '*' };
+  const invalid = {};
+  invalid.circular = invalid;
+  await assert.rejects(bucket.put('job', 'first', { onlyIf, customMetadata: invalid }), TypeError);
+  assert.equal(await bucket.head('job'), null);
+  await bucket.put('job', 'first', { onlyIf });
+  await assert.rejects(bucket.put('job/child', 'replacement', { onlyIf }));
+});
+
+test('Filesystem puts without preconditions still replace existing objects', async (t) => {
+  const bucket = createFsBucket(await fsRoot(t));
+  await bucket.put('job', 'first', { onlyIf: new Headers({ 'If-None-Match': '*' }) });
+  for (const onlyIf of [undefined, {}, new Headers({ 'Content-Type': 'text/plain' })]) {
+    const written = await bucket.put('job', 'replacement', { onlyIf });
+    assert.equal(written.size, 'replacement'.length);
+  }
+  assert.equal(await (await bucket.get('job')).text(), 'replacement');
 });
 
 test('S3 If-Match on a missing key returns null', async (t) => {
@@ -114,9 +182,7 @@ async function checkListMetadata(bucket) {
 }
 
 test('Filesystem list returns only the requested R2 metadata', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'r2-contract-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const bucket = createFsBucket(dir);
+  const bucket = createFsBucket(await fsRoot(t));
   await bucket.put('docs/a', 'data', { httpMetadata, customMetadata });
   await bucket.put('other', 'unrelated');
   await checkListMetadata(bucket);

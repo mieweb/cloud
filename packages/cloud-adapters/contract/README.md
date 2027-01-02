@@ -1,6 +1,6 @@
 # Cloudflare compatibility by service
 
-**Start with writes.** A Worker can request a create-only write on the filesystem and overwrite an existing object. The S3 driver enforces ETag preconditions and SHA-256, and rejects unsupported digest and customer encryption options before sending a PUT.
+Both R2 drivers enforce [create-only writes](../README.md#create-only-r2-writes). The filesystem driver rejects other write conditions. The S3 driver also enforces ETag matches and SHA-256, and rejects unsupported digest and customer encryption options before sending a PUT.
 
 The [public types](../../cloud/src/types.ts) mirror Cloudflare. The [type contract](cloudflare.ts) checks 20 public aliases against the installed Workers declarations, then compares concrete adapter types with those declarations. The [generated member map](type-map.md) lists differences by driver, including nested objects and selected option types. Several entries can describe one limitation. Optional and deprecated members appear too.
 
@@ -10,7 +10,7 @@ From the repository root, install with `pnpm install --frozen-lockfile`, then ru
 
 | Command | What it checks |
 | --- | --- |
-| `pnpm typecheck` | The public aliases match Cloudflare. The [S3](node-s3.mts) and [KV](node-kv.mts) consumers also compile with only Node globals. |
+| `pnpm typecheck` | The public aliases match Cloudflare. The [filesystem](node-fs.mts), [S3](node-s3.mts) and [KV](node-kv.mts) consumers also compile with only Node globals. |
 | `pnpm check:contracts` | The inferred adapter types still match the reviewed member map. CI fails on drift in either direction. |
 | `pnpm check:cloudflare-upstream` | Compare the locked Workers types with the latest release on npm. Add a file path to save the Markdown report. |
 | `pnpm --filter @mieweb/cloud-adapters test` | Only an exact known deviation gets a TODO. The SQLite probe skips when its native binding is unavailable. Strict mode requires it. |
@@ -35,7 +35,7 @@ The middle column records observed behavior from the probes. The last column lis
 
 | Service and Node drivers | Reproduced in the contract suite | Further checks from code review |
 | --- | --- | --- |
-| [R2 · filesystem](../src/adapters/r2-fs.mjs) | A second create-only write replaces the first value. | Verify concurrent writers, digest validation, array deletes, list pagination and metadata replay. The ETag depends only on length. |
+| [R2 · filesystem](../src/adapters/r2-fs.mjs) | Concurrent create-only writes yield one winner. Losers return `null` and preserve the winner’s body and metadata. Unsupported write conditions throw. | Check digest validation, array deletes, list pagination and recovery after a failed metadata write. The ETag depends only on length. |
 | [R2 · S3](../src/os/adapters/r2-s3.mjs) | The S3 driver returns `null` on a missing key for `If-Match`, rejects unsupported write protections, requests checksums on HEAD and full GET, and retrieves selected metadata across pages. | Check conditional reads and range suffixes. Both R2 drivers lack multipart uploads and `bytes()`. |
 | [Scheduled Workers · both targets](../src/host.mjs) | A 06:15 callback delivered at 06:21 keeps its 06:15 deadline. Wrapped ranges preserve their step across midnight and other field boundaries. | Check other cron extensions, replica duplication, retry behavior and shutdown with pending work. `noRetry()` is a no-op. |
 | [D1 · SQLite](../src/adapters/d1-sqlite.mjs) and [libSQL](../src/os/adapters/d1-libsql.mjs) | Both omit the requested column names from `raw({ columnNames: true })`. | Test mixed read/write batches, reused bound statements, rollback and result metadata. Sessions and bookmarks are absent. |
