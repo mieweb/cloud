@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { Cron } from 'croner';
+import { makeScheduledController } from './scheduled.mjs';
 import { createCloudEnv, settleEnv } from './index.mjs';
 import { createUnsupportedBinding } from './adapters/unsupported.mjs';
 
@@ -189,11 +190,6 @@ function expandWrappedRanges(field, index) {
 
 /** @typedef {ReturnType<typeof makeScheduledController>} NodeScheduledController */
 /** @typedef {ReturnType<typeof makeExecutionContext>} NodeExecutionContext */
-
-/** @param {string} cron @param {number} scheduledTime */
-function makeScheduledController(cron, scheduledTime) {
-  return { type: 'scheduled', cron, scheduledTime, noRetry() {} };
-}
 
 /** Minimal ExecutionContext: runs waitUntil work but doesn't block responses. */
 function makeExecutionContext() {

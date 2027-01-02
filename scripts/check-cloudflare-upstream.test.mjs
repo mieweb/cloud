@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { loadContract } from './cloudflare-contract.mjs';
-import { compareContracts, installCommand } from './check-cloudflare-upstream.mjs';
+import { installCommand } from './cloudflare-install.mjs';
+import { compareContracts } from './check-cloudflare-upstream.mjs';
 
 const pinned = loadContract();
 const reference = readFileSync('node_modules/@cloudflare/workers-types/index.d.ts', 'utf8');

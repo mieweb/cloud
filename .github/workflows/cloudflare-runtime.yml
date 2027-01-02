@@ -1,0 +1,81 @@
+name: Cloudflare runtime watch
+
+on:
+  schedule:
+    - cron: '37 13 1 * *' # First of each month at 13:37 UTC
+  workflow_dispatch:
+    inputs:
+      publish_issue:
+        description: Open or update the runtime tracker on the default branch
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/cloudflare-runtime.yml
+      - scripts/cloudflare-runtime/**
+      - scripts/cloudflare-install.mjs
+      - scripts/sync-cloudflare-issue*.mjs
+      - packages/cloud-adapters/docker-compose.yml
+      - packages/cloud-adapters/src/scheduled.mjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-runtime-${{ github.event.pull_request.number || 'default' }}
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - run: node --test scripts/cloudflare-runtime/*.test.mjs scripts/sync-cloudflare-issue.test.mjs
+      - name: Run local workerd and both Node targets
+        env:
+          RUNTIME_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir "$RUNNER_TEMP/results"
+          pnpm check:cloudflare-runtime "$RUNNER_TEMP/results/runtime.md" "$RUNNER_TEMP/results/observations.json"
+          cat "$RUNNER_TEMP/results/runtime.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-runtime
+          path: ${{ runner.temp }}/results
+          if-no-files-found: error
+          retention-days: 31
+
+  # Only this job has issue access. It runs no packages from the comparison.
+  report:
+    needs: compare
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish_issue))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloudflare-runtime
+          path: ${{ runner.temp }}/results
+      - name: Sync the runtime tracker if results changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sync-cloudflare-issue.mjs --runtime "$RUNNER_TEMP/results/runtime.md"

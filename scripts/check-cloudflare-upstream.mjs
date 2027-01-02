@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { installCommand } from './cloudflare-install.mjs';
 import { loadContract, memberStatuses } from './cloudflare-contract.mjs';
 
 // An overload can change while the driver remains in the same compatibility category.
@@ -119,18 +120,6 @@ export function compareContracts(pinned, latest, runUrl) {
     '<!-- contract-diff -->',
     preview,
   ].join('\n\n') + '\n';
-}
-
-// npm is a batch file on Windows. Only constant arguments go through cmd.exe.
-// Keep the temporary path in cwd even when it contains spaces or shell metacharacters.
-export function installCommand(platform) {
-  const args = [
-    'install', '--prefix', '.', '--ignore-scripts', '--no-save', '--no-package-lock',
-    '--no-fund', '--no-audit', '--prefer-online', '--registry=https://registry.npmjs.org/',
-    '@cloudflare/workers-types@latest',
-  ];
-  if (platform === 'win32') return ['cmd.exe', ['/d', '/s', '/c', 'npm.cmd ' + args.join(' ')]];
-  return ['npm', args];
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

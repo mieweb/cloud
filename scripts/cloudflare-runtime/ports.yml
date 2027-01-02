@@ -1,0 +1,9 @@
+# Compose 2.24.4+. Replace the shared development ports with loopback-only,
+# dynamically assigned ports on a new project for every comparison.
+services:
+  libsql:
+    ports: !override ["127.0.0.1::8080"]
+  minio:
+    ports: !override ["127.0.0.1::9000"]
+  valkey:
+    ports: !override ["127.0.0.1::6379"]
