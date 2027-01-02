@@ -6,6 +6,7 @@ written.size;
 const created = await bucket.put('key', 'value', { onlyIf: { etagDoesNotMatch: '*' } });
 // @ts-expect-error A failed precondition returns null.
 created.size;
+bucket.put('key', 'value', { onlyIf: { etagDoesNotMatch: '*', etagMatches: undefined } });
 bucket.put('key', 'value', { onlyIf: new Headers({ 'If-None-Match': '*' }) });
 
 // @ts-expect-error Only a wildcard If-None-Match can be enforced.

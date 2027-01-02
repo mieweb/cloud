@@ -55,6 +55,14 @@ test('Filesystem create-only replay returns null and preserves the first value',
   assert.deepEqual(await replay(createFsBucket(await fsRoot(t))), expected);
 });
 
+test('Filesystem treats an undefined If-Match as absent on a create-only write', async (t) => {
+  const bucket = createFsBucket(await fsRoot(t));
+  const onlyIf = { etagDoesNotMatch: '*', etagMatches: undefined };
+  assert.equal((await bucket.put('job', 'first', { onlyIf })).key, 'job');
+  assert.equal(await bucket.put('job', 'replacement', { onlyIf }), null);
+  assert.equal(await (await bucket.get('job')).text(), 'first');
+});
+
 test('Filesystem concurrent create-only writes preserve the winning body and metadata', async (t) => {
   const root = await fsRoot(t);
   const bucket = createFsBucket(root);

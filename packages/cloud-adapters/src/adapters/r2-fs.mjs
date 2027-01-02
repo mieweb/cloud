@@ -29,8 +29,9 @@ function createOnly(onlyIf) {
       if (none === '*') return true;
     }
   } else if (onlyIf && typeof onlyIf === 'object' && !Array.isArray(onlyIf)
-    && !('etagMatches' in onlyIf || 'uploadedAfter' in onlyIf || 'uploadedBefore' in onlyIf)
-    && Object.keys(onlyIf).every((key) => key === 'etagDoesNotMatch')) {
+    && onlyIf.etagMatches === undefined
+    && !('uploadedAfter' in onlyIf || 'uploadedBefore' in onlyIf)
+    && Object.keys(onlyIf).every((key) => key === 'etagDoesNotMatch' || key === 'etagMatches')) {
     if (!('etagDoesNotMatch' in onlyIf)) return false;
     if (onlyIf.etagDoesNotMatch === '*') return true;
   }
